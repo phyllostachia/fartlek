@@ -12,8 +12,42 @@ void main() {
   runApp(const FartlekApp());
 }
 
-class FartlekApp extends StatelessWidget {
+class WorkoutSettingsModel extends ChangeNotifier {
+  WorkoutSettingsModel({int totalMinutes = 25})
+    : _totalMinutes = totalMinutes.clamp(minMinutes, maxMinutes);
+
+  static const minMinutes = 10;
+  static const maxMinutes = 50;
+  int _totalMinutes;
+
+  int get totalMinutes => _totalMinutes;
+
+  void setTotalMinutes(double value) {
+    final minutes = value.round().clamp(minMinutes, maxMinutes);
+    if (minutes == _totalMinutes) return;
+    _totalMinutes = minutes;
+    notifyListeners();
+  }
+}
+
+class SettingsViewModel {
+  final WorkoutSettingsModel model;
+
+  SettingsViewModel(this.model);
+
+  double get totalMinutes => model.totalMinutes.toDouble();
+  void updateTotalMinutes(double value) => model.setTotalMinutes(value);
+}
+
+class FartlekApp extends StatefulWidget {
   const FartlekApp({super.key});
+
+  @override
+  State<FartlekApp> createState() => _FartlekAppState();
+}
+
+class _FartlekAppState extends State<FartlekApp> {
+  final settings = WorkoutSettingsModel();
 
   @override
   Widget build(BuildContext context) {
@@ -25,13 +59,15 @@ class FartlekApp extends StatelessWidget {
         fontFamily: 'Arial',
         colorScheme: ColorScheme.fromSeed(seedColor: _peachStrong),
       ),
-      home: const WorkoutScreen(),
+      home: WorkoutScreen(model: settings),
     );
   }
 }
 
 class WorkoutScreen extends StatelessWidget {
-  const WorkoutScreen({super.key});
+  final WorkoutSettingsModel model;
+
+  const WorkoutScreen({super.key, required this.model});
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +86,7 @@ class WorkoutScreen extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 1084),
                   child: Column(
                     children: [
-                      const _Header(),
+                      _Header(model: model),
                       const SizedBox(height: 38),
                       compact
                           ? const Column(
@@ -85,36 +121,45 @@ class WorkoutScreen extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header();
+  final WorkoutSettingsModel model;
+
+  const _Header({required this.model});
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        IconButton(
-          tooltip: '设置',
-          onPressed: () => Navigator.of(context)
-              .push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
-          icon: const Icon(Icons.tune_rounded, color: _ink, size: 24),
-          style: IconButton.styleFrom(
-            backgroundColor: const Color(0xFFFFEBDD),
-            padding: const EdgeInsets.all(12),
+    return AnimatedBuilder(
+      animation: model,
+      builder: (context, _) => Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          IconButton(
+            tooltip: '设置',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => SettingsScreen(model: model)),
+            ),
+            icon: const Icon(Icons.tune_rounded, color: _ink, size: 24),
+            style: IconButton.styleFrom(
+              backgroundColor: const Color(0xFFFFEBDD),
+              padding: const EdgeInsets.all(12),
+            ),
           ),
-        ),
-        const Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Text('总用时', style: TextStyle(color: _muted, fontSize: 13)),
-            SizedBox(width: 24),
-            Text('01:24', style: TextStyle(color: _ink, fontSize: 27)),
-            SizedBox(width: 18),
-            Text('/ 25:00', style: TextStyle(color: _muted, fontSize: 13)),
-          ],
-        ),
-      ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              const Text('总用时', style: TextStyle(color: _muted, fontSize: 13)),
+              const SizedBox(width: 24),
+              const Text('01:24', style: TextStyle(color: _ink, fontSize: 27)),
+              const SizedBox(width: 18),
+              Text(
+                '/ ${model.totalMinutes.toString().padLeft(2, '0')}:00',
+                style: const TextStyle(color: _muted, fontSize: 13),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -533,7 +578,9 @@ class _Interval extends StatelessWidget {
 }
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+  final WorkoutSettingsModel model;
+
+  const SettingsScreen({super.key, required this.model});
 
   @override
   Widget build(BuildContext context) {
@@ -569,7 +616,7 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   const SizedBox(height: 34),
-                  const _DurationCard(),
+                  _DurationCard(viewModel: SettingsViewModel(model)),
                   const SizedBox(height: 20),
                   const _HeartDeviceCard(),
                 ],
@@ -583,7 +630,9 @@ class SettingsScreen extends StatelessWidget {
 }
 
 class _DurationCard extends StatelessWidget {
-  const _DurationCard();
+  final SettingsViewModel viewModel;
+
+  const _DurationCard({required this.viewModel});
 
   @override
   Widget build(BuildContext context) {
@@ -615,19 +664,38 @@ class _DurationCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const Text('25', style: TextStyle(color: _ink, fontSize: 44)),
+              AnimatedBuilder(
+                animation: viewModel.model,
+                builder: (context, _) => Text(
+                  '${viewModel.model.totalMinutes}',
+                  style: const TextStyle(color: _ink, fontSize: 44),
+                ),
+              ),
               const SizedBox(width: 5),
               const Text('分钟', style: TextStyle(color: _muted, fontSize: 13)),
             ],
           ),
           const SizedBox(height: 25),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: .5,
-              minHeight: 10,
-              backgroundColor: _track,
-              valueColor: const AlwaysStoppedAnimation(_peachStrong),
+          AnimatedBuilder(
+            animation: viewModel.model,
+            builder: (context, _) => SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: _peachStrong,
+                inactiveTrackColor: _track,
+                thumbColor: _peachStrong,
+                overlayColor: _peachStrong.withValues(alpha: .12),
+                trackHeight: 10,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 11),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
+              ),
+              child: Slider(
+                min: WorkoutSettingsModel.minMinutes.toDouble(),
+                max: WorkoutSettingsModel.maxMinutes.toDouble(),
+                // 不设置 divisions，避免 Slider 绘制每分钟一个刻度圆点。
+                // ViewModel 会将连续滑动值取整为 1 分钟的步进。
+                value: viewModel.totalMinutes,
+                onChanged: viewModel.updateTotalMinutes,
+              ),
             ),
           ),
           const SizedBox(height: 13),
