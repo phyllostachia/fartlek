@@ -1,4 +1,160 @@
+import 'dart:async';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'training.dart';
+
 import 'package:material_ui/material_ui.dart';
+
+String clock(int seconds) =>
+    "${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}";
+
+class WorkoutSettingsModel extends ChangeNotifier {
+  WorkoutSettingsModel({int totalMinutes = 30, this.journal})
+    : _totalMinutes = totalMinutes.clamp(minMinutes, maxMinutes) {
+    refresh();
+  }
+  final Journal? journal;
+  static const minMinutes = 30, maxMinutes = 60;
+  int _totalMinutes;
+  int get totalMinutes => _totalMinutes;
+  late List<Block> blocks;
+  late int level;
+  void refresh() {
+    level = nextLevel(journal?.history ?? [], totalMinutes);
+    blocks = plan(totalMinutes, level);
+  }
+
+  void setTotalMinutes(double value) {
+    if (started) return;
+    final n = value.round().clamp(minMinutes, maxMinutes);
+    if (n == totalMinutes) return;
+    _totalMinutes = n;
+    refresh();
+    journal?.db.setInt('minutes', n);
+    notifyListeners();
+  }
+
+  final watch = Stopwatch();
+  Timer? timer;
+  int elapsed = 0, skipped = 0;
+  bool finishing = false;
+  bool get running => watch.isRunning;
+  bool get started => running || position > 0 || finishing;
+  int get position => elapsed + skipped;
+  int get duration => totalMinutes * 60;
+  int get index {
+    var t = position;
+    for (var i = 0; i < blocks.length; i++) {
+      t -= blocks[i].run + blocks[i].walk;
+      if (t < 0) return i;
+    }
+    return blocks.length - 1;
+  }
+
+  Block get block => blocks[index];
+  int get within =>
+      position - blocks.take(index).fold<int>(0, (a, b) => a + b.run + b.walk);
+  bool get jogging => within < block.run;
+  int get remaining => block.run + (jogging ? 0 : block.walk) - within;
+  void toggle(BuildContext context) {
+    if (running) {
+      pause();
+      tick(context);
+    } else {
+      watch.start();
+      timer = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => tick(context),
+      );
+    }
+    notifyListeners();
+  }
+
+  void tick(BuildContext context) {
+    final now = watch.elapsed.inSeconds.clamp(0, duration - skipped);
+    if (now == elapsed) return;
+    elapsed = now;
+    if (position >= duration) {
+      finish(context);
+    }
+    notifyListeners();
+  }
+
+  void pause() {
+    timer?.cancel();
+    watch.stop();
+  }
+
+  void skip(BuildContext context) {
+    skipped += remaining;
+    if (position >= duration) finish(context);
+    notifyListeners();
+  }
+
+  Future<void> finish(BuildContext context) async {
+    if (finishing) return;
+    finishing = true;
+    pause();
+    notifyListeners();
+    if (elapsed >= 60) {
+      final effort = await showDialog<int>(
+        context: context,
+        builder: (ctx) => Dialog(
+          backgroundColor: _background,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final (i, icon) in [
+                  Icons.sentiment_very_satisfied_rounded,
+                  Icons.sentiment_neutral_rounded,
+                  Icons.sentiment_very_dissatisfied_rounded,
+                ].indexed)
+                  IconButton.filledTonal(
+                    tooltip: ['轻松', '适中', '吃力'][i],
+                    style: IconButton.styleFrom(
+                      backgroundColor: i == 0 ? _green : _peach,
+                      foregroundColor: _ink,
+                    ),
+                    onPressed: () => Navigator.pop(ctx, i),
+                    icon: Icon(icon, size: 32),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      try {
+        final ok = await journal?.save((
+          minutes: totalMinutes,
+          seconds: elapsed,
+          level: level,
+          effort: effort,
+          date: DateTime.now().millisecondsSinceEpoch,
+        ));
+        if (ok == false) throw StateError('save');
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('训练记录保存失败')));
+        }
+      }
+    }
+    watch.reset();
+    elapsed = skipped = 0;
+    finishing = false;
+    refresh();
+    if (context.mounted) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    pause();
+    super.dispose();
+  }
+}
 
 const _background = Color(0xFFFFF8F3);
 const _ink = Color(0xFF3C332D);
@@ -6,28 +162,14 @@ const _muted = Color(0xFF84786E);
 const _peach = Color(0xFFFFD9C2);
 const _peachStrong = Color(0xFFA6532A);
 const _track = Color(0xFFF0D0BA);
+const _greenStrong = Color(0xFF668259);
+const _greenTrack = Color(0xFFEAF1E5);
 const _green = Color(0xFFB6CCA5);
 
-void main() {
-  runApp(const FartlekApp());
-}
-
-class WorkoutSettingsModel extends ChangeNotifier {
-  WorkoutSettingsModel({int totalMinutes = 25})
-    : _totalMinutes = totalMinutes.clamp(minMinutes, maxMinutes);
-
-  static const minMinutes = 10;
-  static const maxMinutes = 50;
-  int _totalMinutes;
-
-  int get totalMinutes => _totalMinutes;
-
-  void setTotalMinutes(double value) {
-    final minutes = value.round().clamp(minMinutes, maxMinutes);
-    if (minutes == _totalMinutes) return;
-    _totalMinutes = minutes;
-    notifyListeners();
-  }
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final db = await SharedPreferences.getInstance();
+  runApp(FartlekApp(journal: Journal(db)..load()));
 }
 
 class SettingsViewModel {
@@ -40,14 +182,23 @@ class SettingsViewModel {
 }
 
 class FartlekApp extends StatefulWidget {
-  const FartlekApp({super.key});
+  final Journal? journal;
+  const FartlekApp({super.key, this.journal});
 
   @override
   State<FartlekApp> createState() => _FartlekAppState();
 }
 
 class _FartlekAppState extends State<FartlekApp> {
-  final settings = WorkoutSettingsModel();
+  late final settings = WorkoutSettingsModel(
+    journal: widget.journal,
+    totalMinutes: widget.journal?.db.getInt('minutes') ?? 30,
+  );
+  @override
+  void dispose() {
+    settings.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,48 +223,51 @@ class WorkoutScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final compact = constraints.maxWidth < 760;
-            return SingleChildScrollView(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 20 : 48,
-                vertical: compact ? 24 : 28,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1084),
-                  child: Column(
-                    children: [
-                      _Header(model: model),
-                      const SizedBox(height: 38),
-                      compact
-                          ? const Column(
-                              children: [
-                                _TimerCard(),
-                                SizedBox(height: 20),
-                                _HeartRateCard(),
-                              ],
-                            )
-                          : const Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(flex: 2, child: _TimerCard()),
-                                SizedBox(width: 20),
-                                Expanded(child: _HeartRateCard()),
-                              ],
-                            ),
-                      const SizedBox(height: 34),
-                      const _IntervalProgress(),
-                      const SizedBox(height: 34),
-                      const _Controls(),
-                    ],
+      body: ListenableBuilder(
+        listenable: model,
+        builder: (context, _) => SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 760;
+              return SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 20 : 48,
+                  vertical: compact ? 24 : 28,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1084),
+                    child: Column(
+                      children: [
+                        _Header(model: model),
+                        const SizedBox(height: 38),
+                        compact
+                            ? Column(
+                                children: [
+                                  _TimerCard(model),
+                                  SizedBox(height: 20),
+                                  _HeartRateCard(),
+                                ],
+                              )
+                            : Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 2, child: _TimerCard(model)),
+                                  SizedBox(width: 20),
+                                  Expanded(child: _HeartRateCard()),
+                                ],
+                              ),
+                        const SizedBox(height: 24),
+                        _IntervalProgress(model),
+                        const SizedBox(height: 24),
+                        _Controls(model),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -135,28 +289,43 @@ class _Header extends StatelessWidget {
         children: [
           IconButton(
             tooltip: '设置',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => SettingsScreen(model: model)),
-            ),
+            onPressed: model.started
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SettingsScreen(model: model),
+                    ),
+                  ),
             icon: const Icon(Icons.tune_rounded, color: _ink, size: 24),
             style: IconButton.styleFrom(
               backgroundColor: const Color(0xFFFFEBDD),
               padding: const EdgeInsets.all(12),
             ),
           ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              const Text('总用时', style: TextStyle(color: _muted, fontSize: 13)),
-              const SizedBox(width: 24),
-              const Text('01:24', style: TextStyle(color: _ink, fontSize: 27)),
-              const SizedBox(width: 18),
-              Text(
-                '/ ${model.totalMinutes.toString().padLeft(2, '0')}:00',
-                style: const TextStyle(color: _muted, fontSize: 13),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  const Text(
+                    '总用时',
+                    style: TextStyle(color: _muted, fontSize: 13),
+                  ),
+                  const SizedBox(width: 24),
+                  Text(
+                    clock(model.elapsed),
+                    style: TextStyle(color: _ink, fontSize: 27),
+                  ),
+                  const SizedBox(width: 18),
+                  Text(
+                    '/ ${model.totalMinutes.toString().padLeft(2, '0')}:00',
+                    style: const TextStyle(color: _muted, fontSize: 13),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ],
       ),
@@ -165,86 +334,150 @@ class _Header extends StatelessWidget {
 }
 
 class _TimerCard extends StatelessWidget {
-  const _TimerCard();
+  final WorkoutSettingsModel model;
+  const _TimerCard(this.model);
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 440,
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        color: _peach,
-        borderRadius: BorderRadius.circular(30),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 54,
-            height: 42,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFF7F1),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.directions_run,
-              color: _peachStrong,
-              size: 21,
-            ),
+    final target = model.jogging ? 1.0 : 0.0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: target, end: target),
+      duration: const Duration(milliseconds: 400),
+      curve: Curves.easeInOutCubic,
+      builder: (context, t, _) {
+        final accent = Color.lerp(_greenStrong, _peachStrong, t)!;
+        return Container(
+          key: const ValueKey('timer-card'),
+          height: 440,
+          padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+          decoration: BoxDecoration(
+            color: Color.lerp(_green, _peach, t),
+            borderRadius: BorderRadius.circular(30),
           ),
-          const Spacer(),
-          Center(
-            child: FittedBox(
-              child: Text(
-                '01:36',
-                style: TextStyle(
-                  color: _ink,
-                  fontSize: 138,
-                  height: .9,
-                  fontWeight: FontWeight.w400,
-                  letterSpacing: -5,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 54,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFFF7F1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  model.jogging ? Icons.directions_run : Icons.directions_walk,
+                  color: accent,
+                  size: 21,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 30),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: const [
-              Text('•  跑步 3:00', style: TextStyle(color: _ink, fontSize: 13)),
-              SizedBox(width: 38),
-              Text(
-                '—   走路 2:00',
-                style: TextStyle(color: _muted, fontSize: 13),
+              const Spacer(),
+              Center(
+                child: FittedBox(
+                  child: Text(
+                    clock(model.remaining),
+                    style: TextStyle(
+                      color: _ink,
+                      fontSize: 138,
+                      height: .9,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: -5,
+                    ),
+                  ),
+                ),
+              ),
+              const Spacer(),
+              const SizedBox(height: 25),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: _PhaseProgress(
+                  key: ValueKey((model.index, model.jogging)),
+                  seconds: model.jogging ? model.block.run : model.block.walk,
+                  remaining: model.remaining,
+                  running: model.running,
+                  track: Color.lerp(_greenTrack, _track, t)!,
+                  accent: accent,
+                ),
               ),
             ],
           ),
-          const Spacer(),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: const [
-              Text('本区间已完成', style: TextStyle(color: _muted, fontSize: 13)),
-              Text(
-                '01:24 / 05:00',
-                style: TextStyle(color: _ink, fontSize: 13),
-              ),
-            ],
-          ),
-          const SizedBox(height: 17),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: .32,
-              minHeight: 9,
-              backgroundColor: _track,
-              valueColor: const AlwaysStoppedAnimation(_peachStrong),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
+}
+
+class _PhaseProgress extends StatefulWidget {
+  const _PhaseProgress({
+    super.key,
+    required this.seconds,
+    required this.remaining,
+    required this.running,
+    required this.track,
+    required this.accent,
+  });
+  final int seconds, remaining;
+  final bool running;
+  final Color track, accent;
+  @override
+  State<_PhaseProgress> createState() => _PhaseProgressState();
+}
+
+class _PhaseProgressState extends State<_PhaseProgress>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController progress = AnimationController(vsync: this);
+  @override
+  void initState() {
+    super.initState();
+    sync(reset: true);
+  }
+
+  @override
+  void didUpdateWidget(_PhaseProgress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.running != widget.running ||
+        oldWidget.remaining != widget.remaining ||
+        oldWidget.seconds != widget.seconds) {
+      sync(
+        reset:
+            oldWidget.seconds != widget.seconds ||
+            widget.remaining > oldWidget.remaining,
+      );
+    }
+  }
+
+  void sync({required bool reset}) {
+    final elapsed = widget.seconds - widget.remaining;
+    // Keep fractional progress across pauses. Catch up after a delayed timer tick.
+    if (reset ||
+        elapsed - progress.value * widget.seconds > 1 ||
+        widget.remaining == 0) {
+      progress.duration = Duration(seconds: widget.seconds);
+      progress.value = elapsed / widget.seconds;
+    }
+    if (!widget.running) {
+      progress.stop();
+    } else if (!progress.isAnimating && !progress.isCompleted) {
+      progress.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: progress,
+    builder: (context, _) => LinearProgressIndicator(
+      value: progress.value,
+      minHeight: 9,
+      backgroundColor: widget.track,
+      color: widget.accent,
+    ),
+  );
 }
 
 class _HeartRateCard extends StatelessWidget {
@@ -252,59 +485,87 @@ class _HeartRateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 440,
-      padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFCFA),
-        border: Border.all(color: const Color(0xFFE6DCD5)),
-        borderRadius: BorderRadius.circular(30),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.favorite_border, color: _peachStrong, size: 25),
-          const Spacer(),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: const [
-              Text(
-                '142',
-                style: TextStyle(color: _ink, fontSize: 79, height: .9),
-              ),
-              SizedBox(width: 28),
-              Text('bpm', style: TextStyle(color: _muted, fontSize: 13)),
-            ],
+    return Stack(
+      children: [
+        ExcludeSemantics(
+          child: Container(
+            height: 440,
+            padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFCFA),
+              border: Border.all(color: const Color(0xFFE6DCD5)),
+              borderRadius: BorderRadius.circular(30),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.favorite_border,
+                  color: _peachStrong,
+                  size: 25,
+                ),
+                const Spacer(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: const [
+                    Text(
+                      '—',
+                      style: TextStyle(color: _ink, fontSize: 79, height: .9),
+                    ),
+                    SizedBox(width: 28),
+                    Text('bpm', style: TextStyle(color: _muted, fontSize: 13)),
+                  ],
+                ),
+                const SizedBox(height: 36),
+                SizedBox(
+                  height: 74,
+                  child: CustomPaint(painter: _HeartRatePainter()),
+                ),
+                const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '60 秒前',
+                      style: TextStyle(color: _muted, fontSize: 11),
+                    ),
+                    Text('现在', style: TextStyle(color: _muted, fontSize: 11)),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const _IntensityBar(),
+                const SizedBox(height: 18),
+                const Divider(height: 1, color: Color(0xFFE6DCD5)),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: const [
+                    _Metric(label: '平均心率', value: '—'),
+                    SizedBox(height: 28, child: VerticalDivider()),
+                    _Metric(label: '最高心率', value: '—'),
+                  ],
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 36),
-          SizedBox(
-            height: 74,
-            child: CustomPaint(painter: _HeartRatePainter()),
+        ),
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF1E8),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: const Color(0xFFE6DCD5)),
+            ),
+            child: const Icon(
+              Icons.sensors_off_rounded,
+              color: _muted,
+              size: 48,
+              semanticLabel: '未连接心率设备',
+            ),
           ),
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('60 秒前', style: TextStyle(color: _muted, fontSize: 11)),
-              Text('现在', style: TextStyle(color: _muted, fontSize: 11)),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const _IntensityBar(),
-          const SizedBox(height: 18),
-          const Divider(height: 1, color: Color(0xFFE6DCD5)),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: const [
-              _Metric(label: '平均心率', value: '132 bpm'),
-              SizedBox(height: 28, child: VerticalDivider()),
-              _Metric(label: '最高心率', value: '149 bpm'),
-            ],
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -462,67 +723,44 @@ class _Metric extends StatelessWidget {
 }
 
 class _IntervalProgress extends StatelessWidget {
-  const _IntervalProgress();
+  final WorkoutSettingsModel model;
+  const _IntervalProgress(this.model);
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        const Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            _Legend(color: _peach, label: '跑步'),
-            SizedBox(width: 18),
-            _Legend(color: _green, label: '走路'),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: List.generate(
-            5,
-            (index) => Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(right: index == 4 ? 0 : 10),
-                child: _Interval(index: index, active: index == 0),
-              ),
+    return Row(
+      children: List.generate(
+        model.blocks.length,
+        (index) => Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(
+              right: index == model.blocks.length - 1 ? 0 : 4,
+            ),
+            child: _Interval(
+              index: index,
+              active: index == model.index,
+              block: model.blocks[index],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
-}
-
-class _Legend extends StatelessWidget {
-  final Color color;
-  final String label;
-  const _Legend({required this.color, required this.label});
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Container(
-        width: 7,
-        height: 7,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(2),
-        ),
-      ),
-      const SizedBox(width: 5),
-      Text(label, style: const TextStyle(color: _muted, fontSize: 11)),
-    ],
-  );
 }
 
 class _Interval extends StatelessWidget {
   final int index;
   final bool active;
-  const _Interval({required this.index, required this.active});
+  final Block block;
+  const _Interval({
+    required this.block,
+    required this.index,
+    required this.active,
+  });
   @override
   Widget build(BuildContext context) => Container(
     height: 66,
-    padding: const EdgeInsets.fromLTRB(12, 10, 12, 13),
+    padding: const EdgeInsets.fromLTRB(3, 10, 3, 13),
     decoration: BoxDecoration(
       color: active ? _background : const Color(0xFFF0ECE8),
       border: Border.all(
@@ -533,35 +771,29 @@ class _Interval extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '0${index + 1}',
-          style: const TextStyle(color: _muted, fontSize: 11),
+        FittedBox(
+          child: Text(
+            (index + 1).toString().padLeft(2, '0'),
+            style: const TextStyle(color: _muted, fontSize: 11),
+          ),
         ),
         const Spacer(),
         Row(
           children: [
-            Expanded(
-              flex: active ? 2 : 4,
-              child: Container(
-                height: 7,
-                decoration: BoxDecoration(
-                  color: active ? _peachStrong : _peach,
-                  borderRadius: BorderRadius.circular(3),
+            if (block.run > 0)
+              Expanded(
+                flex: block.run,
+                child: Container(
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: active ? _peachStrong : _peach,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 3),
+            if (block.run > 0) const SizedBox(width: 2),
             Expanded(
-              child: Container(
-                height: 7,
-                decoration: BoxDecoration(
-                  color: _peach,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
+              flex: block.walk,
               child: Container(
                 height: 7,
                 decoration: BoxDecoration(
@@ -585,41 +817,49 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 900),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.arrow_back_rounded, color: _ink),
-                        style: IconButton.styleFrom(
-                          backgroundColor: const Color(0xFFFFEBDD),
+      body: ListenableBuilder(
+        listenable: model,
+        builder: (context, _) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 900),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: model.started
+                              ? null
+                              : () => Navigator.of(context).pop(),
+                          icon: const Icon(
+                            Icons.arrow_back_rounded,
+                            color: _ink,
+                          ),
+                          style: IconButton.styleFrom(
+                            backgroundColor: const Color(0xFFFFEBDD),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      const Text(
-                        '设置',
-                        style: TextStyle(
-                          color: _ink,
-                          fontSize: 30,
-                          fontWeight: FontWeight.w600,
+                        const SizedBox(width: 16),
+                        const Text(
+                          '设置',
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const SizedBox(height: 34),
-                  _DurationCard(viewModel: SettingsViewModel(model)),
-                  const SizedBox(height: 20),
-                  const _HeartDeviceCard(),
-                ],
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    const SizedBox(height: 34),
+                    _DurationCard(viewModel: SettingsViewModel(model)),
+                    const SizedBox(height: 20),
+                    const _HeartDeviceCard(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -704,7 +944,7 @@ class _DurationCard extends StatelessWidget {
             children: [
               Text('轻松', style: TextStyle(color: _muted, fontSize: 12)),
               Text('寻常', style: TextStyle(color: _ink, fontSize: 12)),
-              Text('耐力', style: TextStyle(color: _muted, fontSize: 12)),
+              Text('最多', style: TextStyle(color: _muted, fontSize: 12)),
             ],
           ),
         ],
@@ -756,12 +996,12 @@ class _HeartDeviceCard extends StatelessWidget {
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEAF1E5),
+                  color: _greenTrack,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: const Text(
                   '未连接',
-                  style: TextStyle(color: Color(0xFF668259), fontSize: 12),
+                  style: TextStyle(color: _greenStrong, fontSize: 12),
                 ),
               ),
             ],
@@ -826,38 +1066,52 @@ class _SettingIcon extends StatelessWidget {
 }
 
 class _Controls extends StatelessWidget {
-  const _Controls();
+  final WorkoutSettingsModel model;
+  const _Controls(this.model);
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton(
-          onPressed: null,
+          onPressed: model.started && !model.finishing
+              ? () => model.finish(context)
+              : null,
           icon: Icon(Icons.undo, color: _muted, size: 24),
         ),
         const SizedBox(width: 48),
-        SizedBox(
-          width: 244,
-          height: 60,
-          child: FilledButton.icon(
-            onPressed: null,
-            icon: const Icon(Icons.pause, color: Colors.white),
-            label: const Text(
-              '暂停训练',
-              style: TextStyle(color: Colors.white, fontSize: 15),
-            ),
-            style: ButtonStyle(
-              backgroundColor: const WidgetStatePropertyAll(_peachStrong),
-              shape: WidgetStatePropertyAll(
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        Flexible(
+          child: SizedBox(
+            width: 244,
+            height: 60,
+            child: FilledButton.icon(
+              onPressed: model.finishing ? null : () => model.toggle(context),
+              icon: Icon(
+                model.running ? Icons.pause : Icons.play_arrow,
+                color: Colors.white,
+              ),
+              label: Text(
+                model.running
+                    ? '暂停训练'
+                    : model.started
+                    ? '继续训练'
+                    : '开始训练',
+                style: TextStyle(color: Colors.white, fontSize: 15),
+              ),
+              style: ButtonStyle(
+                backgroundColor: const WidgetStatePropertyAll(_peachStrong),
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                ),
               ),
             ),
           ),
         ),
         const SizedBox(width: 48),
         IconButton(
-          onPressed: null,
+          onPressed: model.running ? () => model.skip(context) : null,
           icon: Icon(Icons.skip_next, color: _muted, size: 24),
         ),
       ],
