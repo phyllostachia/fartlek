@@ -8,6 +8,8 @@ import 'training.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+part 'summary.dart';
+
 String clock(int seconds) =>
     "${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}";
 
@@ -37,10 +39,13 @@ class WorkoutSettingsModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  late final heart = HeartMonitor(() => running);
+  late final heart = HeartMonitor(
+    () => running,
+    () => watch.elapsedMilliseconds,
+  );
   final watch = Stopwatch();
   Timer? timer;
-  int elapsed = 0, skipped = 0;
+  int elapsed = 0, skipped = 0, runSeconds = 0;
   bool finishing = false;
   bool get running => watch.isRunning;
   bool get started =>
@@ -78,6 +83,14 @@ class WorkoutSettingsModel extends ChangeNotifier {
   void tick(BuildContext context) {
     final now = watch.elapsed.inSeconds.clamp(0, duration - skipped);
     if (now == elapsed) return;
+    // Count only the intersection with run phases, even after a delayed tick.
+    var start = 0;
+    for (final b in blocks) {
+      runSeconds +=
+          (now + skipped - start).clamp(0, b.run) -
+          (position - start).clamp(0, b.run);
+      start += b.run + b.walk;
+    }
     elapsed = now;
     if (position >= duration) {
       finish(context);
@@ -91,6 +104,8 @@ class WorkoutSettingsModel extends ChangeNotifier {
   }
 
   void skip(BuildContext context) {
+    tick(context);
+    if (finishing) return;
     skipped += remaining;
     if (position >= duration) finish(context);
     notifyListeners();
@@ -100,43 +115,30 @@ class WorkoutSettingsModel extends ChangeNotifier {
     if (finishing) return;
     finishing = true;
     pause();
+    tick(context);
     notifyListeners();
-    if (elapsed >= 60) {
-      final effort = await showDialog<int>(
-        context: context,
-        builder: (ctx) => Dialog(
-          backgroundColor: _background,
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                for (final (i, icon) in [
-                  Icons.sentiment_very_satisfied_rounded,
-                  Icons.sentiment_neutral_rounded,
-                  Icons.sentiment_very_dissatisfied_rounded,
-                ].indexed)
-                  IconButton.filledTonal(
-                    tooltip: ['轻松', '适中', '吃力'][i],
-                    style: IconButton.styleFrom(
-                      backgroundColor: i == 0 ? _green : _peach,
-                      foregroundColor: _ink,
-                    ),
-                    onPressed: () => Navigator.pop(ctx, i),
-                    icon: Icon(icon, size: 32),
-                  ),
-              ],
-            ),
-          ),
+    final ended = DateTime.now();
+    final effort = await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        builder: (_) => _SummaryPage(
+          seconds: elapsed,
+          run: runSeconds,
+          goal: duration,
+          ended: ended,
+          samples: List.of(heart.session),
+          average: heart.average,
+          peak: heart.peak,
         ),
-      );
+      ),
+    );
+    if (elapsed > 0) {
       try {
         final ok = await journal?.save((
           minutes: totalMinutes,
           seconds: elapsed,
           level: level,
           effort: effort,
-          date: DateTime.now().millisecondsSinceEpoch,
+          date: ended.millisecondsSinceEpoch,
           average: heart.average,
           peak: heart.peak,
         ));
@@ -150,7 +152,7 @@ class WorkoutSettingsModel extends ChangeNotifier {
     }
     heart.resetStats();
     watch.reset();
-    elapsed = skipped = 0;
+    elapsed = skipped = runSeconds = 0;
     finishing = false;
     refresh();
     if (context.mounted) notifyListeners();
@@ -971,104 +973,148 @@ class _IntervalProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: List.generate(
-        model.blocks.length,
-        (index) => Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(
-              right: index == model.blocks.length - 1 ? 0 : 4,
-            ),
-            child: _Beat(
-              transform: (v, child) {
-                final distance = (index - model.index).abs();
-                final delay = .06 + .34 * distance / model.blocks.length;
-                final wave = _spring((v - delay) / .60);
-                final active = distance == 0;
-                return Transform.translate(
-                  offset: Offset(
-                    0,
-                    -wave * (active ? 16 : 10) - (active ? 3 * v : 0),
+    final current = model.index;
+    return SizedBox(
+      height: 66,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final unit = bounds.maxWidth / model.blocks.length;
+          final gap = (unit * .16).clamp(4.0, 10.0);
+          return Row(
+            spacing: gap,
+            children: List.generate(
+              model.blocks.length,
+              (index) => Expanded(
+                child: _Beat(
+                  transform: (v, child) {
+                    final distance = (index - current).abs();
+                    final delay = .06 + .34 * distance / model.blocks.length;
+                    final wave = _spring((v - delay) / .60);
+                    final active = distance == 0;
+                    return Transform.translate(
+                      offset: Offset(
+                        0,
+                        -wave * (active ? 16 : 10) - (active ? 3 * v : 0),
+                      ),
+                      child: Transform.scale(
+                        scaleX: 1 + (active ? .035 : .012) * wave,
+                        scaleY: 1 + (active ? .14 : .08) * wave,
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _Interval(
+                    index: index,
+                    current: current,
+                    jogging: model.jogging,
+                    count: model.blocks.length,
+                    block: model.blocks[index],
                   ),
-                  child: Transform.scale(
-                    scaleX: 1 + (active ? .035 : .012) * wave,
-                    scaleY: 1 + (active ? .14 : .08) * wave,
-                    child: child,
-                  ),
-                );
-              },
-              child: _Interval(
-                index: index,
-                active: index == model.index,
-                block: model.blocks[index],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
 }
 
 class _Interval extends StatelessWidget {
-  final int index;
-  final bool active;
-  final Block block;
   const _Interval({
-    required this.block,
     required this.index,
-    required this.active,
+    required this.current,
+    required this.count,
+    required this.jogging,
+    required this.block,
   });
+
+  final int index, current, count;
+  final bool jogging;
+  final Block block;
+
   @override
-  Widget build(BuildContext context) => Container(
-    height: 66,
-    padding: const EdgeInsets.fromLTRB(3, 10, 3, 13),
-    decoration: BoxDecoration(
-      color: active ? _background : const Color(0xFFF0ECE8),
-      border: Border.all(
-        color: active ? const Color(0xFFD28A5E) : Colors.transparent,
-      ),
-      borderRadius: BorderRadius.circular(13),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FittedBox(
-          child: Text(
-            (index + 1).toString().padLeft(2, '0'),
-            style: const TextStyle(color: _muted, fontSize: 11),
+  Widget build(BuildContext context) {
+    final active = index == current;
+    final past = index < current;
+    final ratio = block.run / (block.run + block.walk);
+    // The dot sits under the center of the current color, even in walk-only groups.
+    final center = jogging ? ratio / 2 : (1 + ratio) / 2;
+    const duration = Duration(milliseconds: 360);
+    return Semantics(
+      selected: active,
+      label: '第 ${index + 1} 组，共 $count 组',
+      value: [
+        if (block.run > 0) '跑步 ${clock(block.run)}',
+        '走路 ${clock(block.walk)}',
+      ].join('，'),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          AnimatedContainer(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            height: active ? 24 : 14,
+            clipBehavior: Clip.antiAlias,
+            decoration: const BoxDecoration(
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+            ),
+            child: Row(
+              children: [
+                if (block.run > 0)
+                  Expanded(
+                    flex: block.run,
+                    child: AnimatedContainer(
+                      duration: duration,
+                      color: active && jogging
+                          ? _peachStrong
+                          : past
+                          ? Color.lerp(_peach, _peachStrong, .42)
+                          : _peach,
+                    ),
+                  ),
+                Expanded(
+                  flex: block.walk,
+                  child: AnimatedContainer(
+                    duration: duration,
+                    color: active && !jogging
+                        ? _greenStrong
+                        : past
+                        ? Color.lerp(_green, _greenStrong, .42)
+                        : _green,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        const Spacer(),
-        Row(
-          children: [
-            if (block.run > 0)
-              Expanded(
-                flex: block.run,
-                child: Container(
-                  height: 7,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 7,
+            child: AnimatedAlign(
+              alignment: Alignment(2 * center - 1, 0),
+              duration: duration,
+              curve: Curves.easeInOutCubic,
+              child: AnimatedScale(
+                scale: active ? 1 : 0,
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                child: AnimatedContainer(
+                  duration: duration,
+                  width: 6,
+                  height: 6,
                   decoration: BoxDecoration(
-                    color: active ? _peachStrong : _peach,
-                    borderRadius: BorderRadius.circular(3),
+                    shape: BoxShape.circle,
+                    color: jogging ? _peachStrong : _greenStrong,
                   ),
                 ),
               ),
-            if (block.run > 0) const SizedBox(width: 2),
-            Expanded(
-              flex: block.walk,
-              child: Container(
-                height: 7,
-                decoration: BoxDecoration(
-                  color: _green,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
             ),
-          ],
-        ),
-      ],
-    ),
-  );
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class SettingsScreen extends StatelessWidget {

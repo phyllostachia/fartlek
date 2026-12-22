@@ -59,6 +59,8 @@ class Journal {
 // Effort: 0 easy, 1 comfortable, 2 hard. Require two easy sessions
 // at the same level before increasing the running fraction.
 int nextLevel(List<Session> history, int minutes) {
+  // Short trials can be reviewed without changing the next workout.
+  history = history.where((s) => s.seconds >= 60).toList();
   if (history.isEmpty) return 0;
   final last = history.last;
   bool easy(Session s) =>

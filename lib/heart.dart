@@ -14,7 +14,10 @@ int? decodeHeartRate(List<int> bytes) {
 }
 
 class HeartMonitor extends ChangeNotifier {
-  HeartMonitor(this.recording);
+  HeartMonitor(this.recording, this.elapsedMs);
+  final int Function() elapsedMs;
+  final session = <({int ms, int bpm, int segment})>[];
+  int _segment = 0;
   final bool Function() recording;
   static const channel = MethodChannel('fartlek/heart');
   final devices = <String, String>{};
@@ -33,6 +36,7 @@ class HeartMonitor extends ChangeNotifier {
   bool _bound = false, _disposed = false;
   void resetStats() {
     _sum = _count = 0;
+    session.clear();
     peak = null;
   }
 
@@ -87,6 +91,7 @@ class HeartMonitor extends ChangeNotifier {
     _expiry?.cancel();
     bpm = null;
     points.clear();
+    _segment++;
     name = null;
   }
 
@@ -120,6 +125,7 @@ class HeartMonitor extends ChangeNotifier {
           });
           points.add((ms: time.elapsedMilliseconds, bpm: value));
           if (recording()) {
+            session.add((ms: elapsedMs(), bpm: value, segment: _segment));
             _count++;
             _sum += value;
             if (value > (peak ?? 0)) peak = value;
