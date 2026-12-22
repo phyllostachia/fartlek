@@ -40,7 +40,8 @@ class WorkoutSettingsModel extends ChangeNotifier {
   int elapsed = 0, skipped = 0;
   bool finishing = false;
   bool get running => watch.isRunning;
-  bool get started => running || position > 0 || finishing;
+  bool get started =>
+      running || watch.elapsedTicks > 0 || position > 0 || finishing;
   int get position => elapsed + skipped;
   int get duration => totalMinutes * 60;
   int get index {
@@ -237,31 +238,34 @@ class WorkoutScreen extends StatelessWidget {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1084),
-                    child: Column(
-                      children: [
-                        _Header(model: model),
-                        const SizedBox(height: 38),
-                        compact
-                            ? Column(
-                                children: [
-                                  _TimerCard(model),
-                                  SizedBox(height: 20),
-                                  _HeartRateCard(),
-                                ],
-                              )
-                            : Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(flex: 2, child: _TimerCard(model)),
-                                  SizedBox(width: 20),
-                                  Expanded(child: _HeartRateCard()),
-                                ],
-                              ),
-                        const SizedBox(height: 24),
-                        _IntervalProgress(model),
-                        const SizedBox(height: 24),
-                        _Controls(model),
-                      ],
+                    child: _WorkoutMotion(
+                      running: model.running,
+                      child: Column(
+                        children: [
+                          _Header(model: model),
+                          const SizedBox(height: 38),
+                          compact
+                              ? Column(
+                                  children: [
+                                    _TimerCard(model),
+                                    SizedBox(height: 20),
+                                    _HeartRateCard(),
+                                  ],
+                                )
+                              : Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(flex: 2, child: _TimerCard(model)),
+                                    SizedBox(width: 20),
+                                    Expanded(child: _HeartRateCard()),
+                                  ],
+                                ),
+                          const SizedBox(height: 24),
+                          _IntervalProgress(model),
+                          const SizedBox(height: 24),
+                          _Controls(model),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -333,6 +337,89 @@ class _Header extends StatelessWidget {
   }
 }
 
+// One reversible timeline for the control, the interval wave and the card.
+class _WorkoutMotion extends StatefulWidget {
+  const _WorkoutMotion({required this.running, required this.child});
+  final bool running;
+  final Widget child;
+  @override
+  State<_WorkoutMotion> createState() => _WorkoutMotionState();
+}
+
+class _WorkoutMotionState extends State<_WorkoutMotion>
+    with SingleTickerProviderStateMixin {
+  late final controller = AnimationController(
+    vsync: this,
+    value: widget.running ? 1 : 0,
+    duration: const Duration(milliseconds: 1140),
+    reverseDuration: const Duration(milliseconds: 810),
+  );
+  @override
+  void didUpdateWidget(_WorkoutMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.running != oldWidget.running) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        controller.value = widget.running ? 1 : 0;
+      } else if (widget.running) {
+        controller.forward();
+      } else {
+        controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _Timeline(animation: controller.view, child: widget.child);
+}
+
+class _Timeline extends InheritedWidget {
+  const _Timeline({required this.animation, required super.child});
+  final Animation<double> animation;
+  @override
+  bool updateShouldNotify(_Timeline oldWidget) =>
+      oldWidget.animation != animation;
+  static Animation<double> of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Timeline>()!.animation;
+}
+
+class _Beat extends StatelessWidget {
+  const _Beat({required this.child, required this.transform});
+  final Widget child;
+  final Widget Function(double, Widget) transform;
+  @override
+  Widget build(BuildContext context) {
+    final animation = _Timeline.of(context);
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (_, child) => transform(animation.value, child!),
+    );
+  }
+}
+
+// Signed displacement. Each extremum has zero velocity so the same
+// timeline can play backwards without snapping between poses.
+double _spring(double t, {double preload = .32}) {
+  if (t <= 0 || t >= 1) return 0;
+  double arc(double start, double end, double from, double to) {
+    final u = (t - start) / (end - start);
+    return from + (to - from) * u * u * (3 - 2 * u);
+  }
+
+  if (t < .14) return arc(0, .14, 0, -preload);
+  if (t < .38) return arc(.14, .38, -preload, 1);
+  if (t < .68) return arc(.38, .68, 1, -.24);
+  if (t < .86) return arc(.68, .86, -.24, .075);
+  return arc(.86, 1, .075, 0);
+}
+
 class _TimerCard extends StatelessWidget {
   final WorkoutSettingsModel model;
   const _TimerCard(this.model);
@@ -346,60 +433,85 @@ class _TimerCard extends StatelessWidget {
       curve: Curves.easeInOutCubic,
       builder: (context, t, _) {
         final accent = Color.lerp(_greenStrong, _peachStrong, t)!;
-        return Container(
-          key: const ValueKey('timer-card'),
-          height: 440,
-          padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
-          decoration: BoxDecoration(
-            color: Color.lerp(_green, _peach, t),
-            borderRadius: BorderRadius.circular(30),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 54,
-                height: 42,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFFF7F1),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  model.jogging ? Icons.directions_run : Icons.directions_walk,
-                  color: accent,
-                  size: 21,
-                ),
+        return _Beat(
+          transform: (v, child) {
+            final lift = _spring((v - .08) / .92);
+            return Transform.translate(
+              offset: Offset(0, -12 * lift),
+              child: Transform.scale(
+                scaleX: 1 + .023 * lift,
+                scaleY: 1 + .043 * lift,
+                child: child,
               ),
-              const Spacer(),
-              Center(
-                child: FittedBox(
-                  child: Text(
-                    clock(model.remaining),
-                    style: TextStyle(
-                      color: _ink,
-                      fontSize: 138,
-                      height: .9,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: -5,
+            );
+          },
+          child: Container(
+            key: const ValueKey('timer-card'),
+            height: 440,
+            padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+            decoration: BoxDecoration(
+              color: Color.lerp(_green, _peach, t),
+              borderRadius: BorderRadius.circular(30),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 54,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFFF7F1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    model.jogging
+                        ? Icons.directions_run
+                        : Icons.directions_walk,
+                    color: accent,
+                    size: 21,
+                  ),
+                ),
+                const Spacer(),
+                _Beat(
+                  transform: (v, child) {
+                    final beat = _spring((v - .16) / .84);
+                    return Transform.scale(
+                      scaleX: 1 + .115 * beat,
+                      scaleY: 1 + .16 * beat,
+                      child: Opacity(opacity: .8 + .2 * v, child: child),
+                    );
+                  },
+                  child: Center(
+                    child: FittedBox(
+                      child: Text(
+                        clock(model.remaining),
+                        style: TextStyle(
+                          color: _ink,
+                          fontSize: 138,
+                          height: .9,
+                          fontWeight: FontWeight.w400,
+                          letterSpacing: -5,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const Spacer(),
-              const SizedBox(height: 25),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: _PhaseProgress(
-                  key: ValueKey((model.index, model.jogging)),
-                  seconds: model.jogging ? model.block.run : model.block.walk,
-                  remaining: model.remaining,
-                  running: model.running,
-                  track: Color.lerp(_greenTrack, _track, t)!,
-                  accent: accent,
+                const Spacer(),
+                const SizedBox(height: 25),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: _PhaseProgress(
+                    key: ValueKey((model.index, model.jogging)),
+                    seconds: model.jogging ? model.block.run : model.block.walk,
+                    remaining: model.remaining,
+                    running: model.running,
+                    track: Color.lerp(_greenTrack, _track, t)!,
+                    accent: accent,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -485,87 +597,109 @@ class _HeartRateCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        ExcludeSemantics(
-          child: Container(
-            height: 440,
-            padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFFCFA),
-              border: Border.all(color: const Color(0xFFE6DCD5)),
-              borderRadius: BorderRadius.circular(30),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.favorite_border,
-                  color: _peachStrong,
-                  size: 25,
-                ),
-                const Spacer(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: const [
-                    Text(
-                      '—',
-                      style: TextStyle(color: _ink, fontSize: 79, height: .9),
-                    ),
-                    SizedBox(width: 28),
-                    Text('bpm', style: TextStyle(color: _muted, fontSize: 13)),
-                  ],
-                ),
-                const SizedBox(height: 36),
-                SizedBox(
-                  height: 74,
-                  child: CustomPaint(painter: _HeartRatePainter()),
-                ),
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '60 秒前',
-                      style: TextStyle(color: _muted, fontSize: 11),
-                    ),
-                    Text('现在', style: TextStyle(color: _muted, fontSize: 11)),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                const _IntensityBar(),
-                const SizedBox(height: 18),
-                const Divider(height: 1, color: Color(0xFFE6DCD5)),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: const [
-                    _Metric(label: '平均心率', value: '—'),
-                    SizedBox(height: 28, child: VerticalDivider()),
-                    _Metric(label: '最高心率', value: '—'),
-                  ],
-                ),
-              ],
+    return _Beat(
+      transform: (v, child) {
+        final lift = _spring((v - .18) / .82);
+        return Transform.translate(
+          offset: Offset(0, -10 * lift),
+          child: Transform.scale(
+            scaleX: 1 + .018 * lift,
+            scaleY: 1 + .032 * lift,
+            child: child,
+          ),
+        );
+      },
+      child: Stack(
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              height: 440,
+              padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFCFA),
+                border: Border.all(color: const Color(0xFFE6DCD5)),
+                borderRadius: BorderRadius.circular(30),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.favorite_border,
+                    color: _peachStrong,
+                    size: 25,
+                  ),
+                  const Spacer(),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: const [
+                      Text(
+                        '—',
+                        style: TextStyle(color: _ink, fontSize: 79, height: .9),
+                      ),
+                      SizedBox(width: 28),
+                      Text(
+                        'bpm',
+                        style: TextStyle(color: _muted, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 36),
+                  SizedBox(
+                    height: 74,
+                    child: CustomPaint(painter: _HeartRatePainter()),
+                  ),
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '60 秒前',
+                        style: TextStyle(color: _muted, fontSize: 11),
+                      ),
+                      Text('现在', style: TextStyle(color: _muted, fontSize: 11)),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  const _IntensityBar(),
+                  const SizedBox(height: 18),
+                  const Divider(height: 1, color: Color(0xFFE6DCD5)),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: const [
+                      _Metric(label: '平均心率', value: '—'),
+                      SizedBox(height: 28, child: VerticalDivider()),
+                      _Metric(label: '最高心率', value: '—'),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF1E8),
-              borderRadius: BorderRadius.circular(30),
-              border: Border.all(color: const Color(0xFFE6DCD5)),
-            ),
-            child: const Icon(
-              Icons.sensors_off_rounded,
-              color: _muted,
-              size: 48,
-              semanticLabel: '未连接心率设备',
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1E8),
+                borderRadius: BorderRadius.circular(30),
+                border: Border.all(color: const Color(0xFFE6DCD5)),
+              ),
+              child: _Beat(
+                transform: (v, child) => Transform.scale(
+                  scale: 1 + .18 * _spring((v - .26) / .74),
+                  child: child,
+                ),
+                child: const Icon(
+                  Icons.sensors_off_rounded,
+                  color: _muted,
+                  size: 48,
+                  semanticLabel: '未连接心率设备',
+                ),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -736,10 +870,29 @@ class _IntervalProgress extends StatelessWidget {
             padding: EdgeInsets.only(
               right: index == model.blocks.length - 1 ? 0 : 4,
             ),
-            child: _Interval(
-              index: index,
-              active: index == model.index,
-              block: model.blocks[index],
+            child: _Beat(
+              transform: (v, child) {
+                final distance = (index - model.index).abs();
+                final delay = .06 + .34 * distance / model.blocks.length;
+                final wave = _spring((v - delay) / .60);
+                final active = distance == 0;
+                return Transform.translate(
+                  offset: Offset(
+                    0,
+                    -wave * (active ? 16 : 10) - (active ? 3 * v : 0),
+                  ),
+                  child: Transform.scale(
+                    scaleX: 1 + (active ? .035 : .012) * wave,
+                    scaleY: 1 + (active ? .14 : .08) * wave,
+                    child: child,
+                  ),
+                );
+              },
+              child: _Interval(
+                index: index,
+                active: index == model.index,
+                block: model.blocks[index],
+              ),
             ),
           ),
         ),
@@ -1084,25 +1237,62 @@ class _Controls extends StatelessWidget {
           child: SizedBox(
             width: 244,
             height: 60,
-            child: FilledButton.icon(
-              onPressed: model.finishing ? null : () => model.toggle(context),
-              icon: Icon(
-                model.running ? Icons.pause : Icons.play_arrow,
-                color: Colors.white,
-              ),
-              label: Text(
-                model.running
-                    ? '暂停训练'
-                    : model.started
-                    ? '继续训练'
-                    : '开始训练',
-                style: TextStyle(color: Colors.white, fontSize: 15),
-              ),
-              style: ButtonStyle(
-                backgroundColor: const WidgetStatePropertyAll(_peachStrong),
-                shape: WidgetStatePropertyAll(
-                  RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(22),
+            child: _Beat(
+              transform: (v, child) {
+                final bounce = _spring(v, preload: 1.25);
+                return Transform.translate(
+                  offset: Offset(0, -3 * bounce),
+                  child: Transform.scale(
+                    scaleX: 1 + .074 * bounce,
+                    scaleY: 1 + .135 * bounce,
+                    child: child,
+                  ),
+                );
+              },
+              child: FilledButton.icon(
+                onPressed: model.finishing ? null : () => model.toggle(context),
+                icon: AnimatedIcon(
+                  icon: AnimatedIcons.play_pause,
+                  progress: _Timeline.of(context).drive(
+                    CurveTween(
+                      curve: const Interval(
+                        0,
+                        .85,
+                        curve: Curves.easeInOutCubic,
+                      ),
+                    ),
+                  ),
+                  color: Colors.white,
+                ),
+                label: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 280),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween(
+                        begin: const Offset(0, .35),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: Text(
+                    model.running
+                        ? '暂停训练'
+                        : model.started
+                        ? '继续训练'
+                        : '开始训练',
+
+                    key: ValueKey((model.running, model.started)),
+                    style: TextStyle(color: Colors.white, fontSize: 15),
+                  ),
+                ),
+                style: ButtonStyle(
+                  backgroundColor: const WidgetStatePropertyAll(_peachStrong),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
+                    ),
                   ),
                 ),
               ),
