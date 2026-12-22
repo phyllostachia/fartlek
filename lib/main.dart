@@ -634,83 +634,99 @@ class _HeartRateCard extends StatelessWidget {
               excluding: !heart.connected,
               child: Container(
                 height: 440,
-                padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
+
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFFCFA),
                   border: Border.all(color: const Color(0xFFE6DCD5)),
                   borderRadius: BorderRadius.circular(30),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    const Icon(
-                      Icons.favorite_border,
-                      color: _peachStrong,
-                      size: 25,
-                    ),
-                    const Spacer(),
-                    Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              heart.bpm?.toString() ?? '—',
-                              style: TextStyle(
-                                color: _ink,
-                                fontSize: 79,
-                                height: .9,
+                    if (heart.bpm case final bpm?) _HeartGlow(bpm),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.favorite_border,
+                            color: _peachStrong,
+                            size: 25,
+                          ),
+                          const Spacer(),
+                          Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    heart.bpm?.toString() ?? '—',
+                                    style: TextStyle(
+                                      color: heart.bpm == null
+                                          ? _ink
+                                          : const Color(0xFFC62828),
+                                      fontSize: 79,
+                                      height: .9,
+                                    ),
+                                  ),
+                                  SizedBox(width: 28),
+                                  Text(
+                                    'bpm',
+                                    style: TextStyle(
+                                      color: _muted,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            SizedBox(width: 28),
-                            Text(
-                              'bpm',
-                              style: TextStyle(color: _muted, fontSize: 13),
+                          ),
+                          const SizedBox(height: 36),
+                          SizedBox(
+                            height: 74,
+                            width: double.infinity,
+                            child: CustomPaint(
+                              painter: _HeartRatePainter(heart),
                             ),
-                          ],
-                        ),
+                          ),
+                          const Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '60 秒前',
+                                style: TextStyle(color: _muted, fontSize: 11),
+                              ),
+                              Text(
+                                '现在',
+                                style: TextStyle(color: _muted, fontSize: 11),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          _IntensityBar(heart.bpm),
+                          const SizedBox(height: 18),
+                          const Divider(height: 1, color: Color(0xFFE6DCD5)),
+                          const SizedBox(height: 14),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              _Metric(
+                                label: '平均心率',
+                                value: heart.average?.toString() ?? '—',
+                              ),
+                              SizedBox(height: 28, child: VerticalDivider()),
+                              _Metric(
+                                label: '最高心率',
+                                value: heart.peak?.toString() ?? '—',
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 36),
-                    SizedBox(
-                      height: 74,
-                      width: double.infinity,
-                      child: CustomPaint(painter: _HeartRatePainter(heart)),
-                    ),
-                    const Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '60 秒前',
-                          style: TextStyle(color: _muted, fontSize: 11),
-                        ),
-                        Text(
-                          '现在',
-                          style: TextStyle(color: _muted, fontSize: 11),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    _IntensityBar(heart.bpm),
-                    const SizedBox(height: 18),
-                    const Divider(height: 1, color: Color(0xFFE6DCD5)),
-                    const SizedBox(height: 14),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _Metric(
-                          label: '平均心率',
-                          value: heart.average?.toString() ?? '—',
-                        ),
-                        SizedBox(height: 28, child: VerticalDivider()),
-                        _Metric(
-                          label: '最高心率',
-                          value: heart.peak?.toString() ?? '—',
-                        ),
-                      ],
                     ),
                   ],
                 ),
@@ -780,6 +796,114 @@ class _HeartRatePainter extends CustomPainter {
 
 double _fraction(int bpm) => ((bpm - 40) / 180).clamp(0.0, 1.0);
 
+const _heartColors = [
+  Color(0xFFC7D6CD),
+  Color(0xFFA9C68F),
+  Color(0xFFD6C46F),
+  Color(0xFFE29B6A),
+  Color(0xFFC8796C),
+];
+
+class _HeartGlow extends StatefulWidget {
+  const _HeartGlow(this.bpm);
+  final int bpm;
+  @override
+  State<_HeartGlow> createState() => _HeartGlowState();
+}
+
+class _HeartGlowState extends State<_HeartGlow>
+    with SingleTickerProviderStateMixin {
+  late final phase = AnimationController(vsync: this);
+  late final opacity = phase.drive(
+    TweenSequence<double>([
+      for (final pair in [(.22, .88), (.88, .22)])
+        TweenSequenceItem(
+          tween: Tween(
+            begin: pair.$1,
+            end: pair.$2,
+          ).chain(CurveTween(curve: Curves.easeInOutSine)),
+          weight: 1,
+        ),
+    ]),
+  );
+  bool reduced = false;
+
+  void sync() {
+    if (reduced) {
+      phase.value = .4;
+      return;
+    }
+    // One full breath per four beats. Preserve the phase on tempo changes.
+    phase.repeat(
+      period: Duration(microseconds: (240000000 / widget.bpm).round()),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    reduced = MediaQuery.disableAnimationsOf(context);
+    sync();
+  }
+
+  @override
+  void didUpdateWidget(_HeartGlow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bpm != widget.bpm) sync();
+  }
+
+  @override
+  void dispose() {
+    phase.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zone = (_fraction(widget.bpm) * _heartColors.length).floor().clamp(
+      0,
+      _heartColors.length - 1,
+    );
+    return FadeTransition(
+      key: const ValueKey('heart-glow'),
+      opacity: opacity,
+      child: RepaintBoundary(
+        child: TweenAnimationBuilder<Color?>(
+          duration: Duration(milliseconds: reduced ? 0 : 360),
+          tween: ColorTween(end: _heartColors[zone]),
+          builder: (_, color, _) => CustomPaint(painter: _EdgeLight(color!)),
+        ),
+      ),
+    );
+  }
+}
+
+class _EdgeLight extends CustomPainter {
+  const _EdgeLight(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(29),
+    );
+    canvas.save();
+    canvas.clipRRect(rect);
+    // Blur an outside ring into the card, leaving its center untouched.
+    canvas.drawDRRect(
+      rect.inflate(100),
+      rect,
+      Paint()
+        ..color = color
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_EdgeLight oldDelegate) => oldDelegate.color != color;
+}
+
 class _IntensityBar extends StatelessWidget {
   final int? bpm;
   const _IntensityBar(this.bpm);
@@ -791,19 +915,13 @@ class _IntensityBar extends StatelessWidget {
         children: [
           Row(
             children: [
-              for (final color in const [
-                0xFFC7D6CD,
-                0xFFA9C68F,
-                0xFFD6C46F,
-                0xFFE29B6A,
-                0xFFC8796C,
-              ])
+              for (final color in _heartColors)
                 Expanded(
                   child: Container(
                     height: 6,
                     margin: const EdgeInsets.symmetric(horizontal: 2),
                     decoration: BoxDecoration(
-                      color: Color(color),
+                      color: color,
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
