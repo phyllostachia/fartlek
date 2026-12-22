@@ -1,3 +1,5 @@
+import 'heart.dart';
+
 import 'dart:async';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +37,7 @@ class WorkoutSettingsModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  late final heart = HeartMonitor(() => running);
   final watch = Stopwatch();
   Timer? timer;
   int elapsed = 0, skipped = 0;
@@ -134,6 +137,8 @@ class WorkoutSettingsModel extends ChangeNotifier {
           level: level,
           effort: effort,
           date: DateTime.now().millisecondsSinceEpoch,
+          average: heart.average,
+          peak: heart.peak,
         ));
         if (ok == false) throw StateError('save');
       } catch (_) {
@@ -143,6 +148,7 @@ class WorkoutSettingsModel extends ChangeNotifier {
         }
       }
     }
+    heart.resetStats();
     watch.reset();
     elapsed = skipped = 0;
     finishing = false;
@@ -153,6 +159,7 @@ class WorkoutSettingsModel extends ChangeNotifier {
   @override
   void dispose() {
     pause();
+    heart.dispose();
     super.dispose();
   }
 }
@@ -249,7 +256,7 @@ class WorkoutScreen extends StatelessWidget {
                                   children: [
                                     _TimerCard(model),
                                     SizedBox(height: 20),
-                                    _HeartRateCard(),
+                                    _HeartRateCard(model.heart),
                                   ],
                                 )
                               : Row(
@@ -257,7 +264,9 @@ class WorkoutScreen extends StatelessWidget {
                                   children: [
                                     Expanded(flex: 2, child: _TimerCard(model)),
                                     SizedBox(width: 20),
-                                    Expanded(child: _HeartRateCard()),
+                                    Expanded(
+                                      child: _HeartRateCard(model.heart),
+                                    ),
                                   ],
                                 ),
                           const SizedBox(height: 24),
@@ -593,10 +602,18 @@ class _PhaseProgressState extends State<_PhaseProgress>
 }
 
 class _HeartRateCard extends StatelessWidget {
-  const _HeartRateCard();
+  final HeartMonitor heart;
+  const _HeartRateCard(this.heart);
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: heart,
+      builder: (context, _) => _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
     return _Beat(
       transform: (v, child) {
         final lift = _spring((v - .18) / .82);
@@ -609,234 +626,208 @@ class _HeartRateCard extends StatelessWidget {
           ),
         );
       },
-      child: Stack(
-        children: [
-          ExcludeSemantics(
-            child: Container(
-              height: 440,
-              padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFFCFA),
-                border: Border.all(color: const Color(0xFFE6DCD5)),
-                borderRadius: BorderRadius.circular(30),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.favorite_border,
-                    color: _peachStrong,
-                    size: 25,
-                  ),
-                  const Spacer(),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: const [
-                      Text(
-                        '—',
-                        style: TextStyle(color: _ink, fontSize: 79, height: .9),
+      child: GestureDetector(
+        onTap: () => _pickHeart(context, heart),
+        child: Stack(
+          children: [
+            ExcludeSemantics(
+              excluding: !heart.connected,
+              child: Container(
+                height: 440,
+                padding: const EdgeInsets.fromLTRB(28, 28, 28, 22),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFCFA),
+                  border: Border.all(color: const Color(0xFFE6DCD5)),
+                  borderRadius: BorderRadius.circular(30),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.favorite_border,
+                      color: _peachStrong,
+                      size: 25,
+                    ),
+                    const Spacer(),
+                    Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              heart.bpm?.toString() ?? '—',
+                              style: TextStyle(
+                                color: _ink,
+                                fontSize: 79,
+                                height: .9,
+                              ),
+                            ),
+                            SizedBox(width: 28),
+                            Text(
+                              'bpm',
+                              style: TextStyle(color: _muted, fontSize: 13),
+                            ),
+                          ],
+                        ),
                       ),
-                      SizedBox(width: 28),
-                      Text(
-                        'bpm',
-                        style: TextStyle(color: _muted, fontSize: 13),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 36),
-                  SizedBox(
-                    height: 74,
-                    child: CustomPaint(painter: _HeartRatePainter()),
-                  ),
-                  const Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '60 秒前',
-                        style: TextStyle(color: _muted, fontSize: 11),
-                      ),
-                      Text('现在', style: TextStyle(color: _muted, fontSize: 11)),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  const _IntensityBar(),
-                  const SizedBox(height: 18),
-                  const Divider(height: 1, color: Color(0xFFE6DCD5)),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: const [
-                      _Metric(label: '平均心率', value: '—'),
-                      SizedBox(height: 28, child: VerticalDivider()),
-                      _Metric(label: '最高心率', value: '—'),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(height: 36),
+                    SizedBox(
+                      height: 74,
+                      width: double.infinity,
+                      child: CustomPaint(painter: _HeartRatePainter(heart)),
+                    ),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '60 秒前',
+                          style: TextStyle(color: _muted, fontSize: 11),
+                        ),
+                        Text(
+                          '现在',
+                          style: TextStyle(color: _muted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    _IntensityBar(heart.bpm),
+                    const SizedBox(height: 18),
+                    const Divider(height: 1, color: Color(0xFFE6DCD5)),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _Metric(
+                          label: '平均心率',
+                          value: heart.average?.toString() ?? '—',
+                        ),
+                        SizedBox(height: 28, child: VerticalDivider()),
+                        _Metric(
+                          label: '最高心率',
+                          value: heart.peak?.toString() ?? '—',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF1E8),
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(color: const Color(0xFFE6DCD5)),
-              ),
-              child: _Beat(
-                transform: (v, child) => Transform.scale(
-                  scale: 1 + .18 * _spring((v - .26) / .74),
-                  child: child,
+            if (!heart.connected)
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF1E8),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(color: const Color(0xFFE6DCD5)),
+                  ),
+                  child: _Beat(
+                    transform: (v, child) => Transform.scale(
+                      scale: 1 + .18 * _spring((v - .26) / .74),
+                      child: child,
+                    ),
+                    child: const Icon(
+                      Icons.sensors_off_rounded,
+                      color: _muted,
+                      size: 48,
+                      semanticLabel: '未连接心率设备',
+                    ),
+                  ),
                 ),
-                child: const Icon(
-                  Icons.sensors_off_rounded,
-                  color: _muted,
-                  size: 48,
-                  semanticLabel: '未连接心率设备',
-                ),
               ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
 class _HeartRatePainter extends CustomPainter {
+  final HeartMonitor heart;
+  _HeartRatePainter(this.heart);
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFFC2754E)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-    final points = [
-      0.0,
-      .1,
-      .06,
-      .24,
-      .15,
-      .29,
-      .19,
-      .34,
-      .25,
-      .42,
-      .3,
-      .47,
-      .38,
-      .53,
-      .45,
-      .63,
-      .52,
-      .44,
-      .58,
-      .51,
-      .68,
-      .49,
-      .61,
-      .55,
-      .7,
-      .57,
-      .76,
-      .62,
-      .73,
-      .6,
-      .68,
-      .56,
-      .66,
-      .53,
-      .72,
-      .6,
-      .77,
-      .68,
-      .82,
-      .68,
-      .76,
-      .62,
-      .8,
-      .7,
-      .85,
-      .72,
-      .8,
-      .65,
-    ];
-    final path = Path();
-    for (var i = 0; i < points.length; i++) {
-      final point = Offset(
-        size.width * i / (points.length - 1),
-        size.height - points[i] * size.height,
+    final now = heart.time.elapsedMilliseconds;
+    final pen = Paint()
+      ..color = _peachStrong
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    Offset? last;
+    int? previous;
+    for (final point in heart.points) {
+      final age = now - point.ms;
+      if (age > 60000) continue;
+      final next = Offset(
+        size.width * (1 - age / 60000),
+        size.height * (1 - _fraction(point.bpm)),
       );
-      if (i == 0) {
-        path.moveTo(point.dx, point.dy);
+      if (last != null && point.ms - previous! < 5000) {
+        canvas.drawLine(last, next, pen);
       } else {
-        path.lineTo(point.dx, point.dy);
+        canvas.drawCircle(next, 2, pen);
       }
+      last = next;
+      previous = point.ms;
     }
-    final gridPaint = Paint()..color = const Color(0xFFE6DCD5);
-    canvas.drawLine(
-      Offset(0, size.height * .15),
-      Offset(size.width, size.height * .15),
-      gridPaint,
-    );
-    canvas.drawLine(
-      Offset(0, size.height * .83),
-      Offset(size.width, size.height * .83),
-      gridPaint,
-    );
-    canvas.drawPath(path, paint);
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(_HeartRatePainter oldDelegate) => true;
 }
 
+double _fraction(int bpm) => ((bpm - 40) / 180).clamp(0.0, 1.0);
+
 class _IntensityBar extends StatelessWidget {
-  const _IntensityBar();
-
+  final int? bpm;
+  const _IntensityBar(this.bpm);
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(child: _segment(const Color(0xFFC7D6CD))),
-            Expanded(child: _segment(const Color(0xFFA9C68F))),
-            Expanded(child: _segment(const Color(0xFFD6C46F), marker: true)),
-            Expanded(child: _segment(const Color(0xFFE29B6A))),
-            Expanded(child: _segment(const Color(0xFFC8796C))),
-          ],
-        ),
-        const SizedBox(height: 10),
-        const Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('舒缓', style: TextStyle(color: _muted, fontSize: 11)),
-            Text('有氧', style: TextStyle(color: _muted, fontSize: 11)),
-            Text('高强度', style: TextStyle(color: _muted, fontSize: 11)),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _segment(Color color, {bool marker = false}) => Stack(
-    clipBehavior: Clip.none,
+  Widget build(BuildContext context) => Column(
     children: [
-      Container(
-        height: 6,
-        margin: const EdgeInsets.symmetric(horizontal: 2),
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(3),
-        ),
+      Stack(
+        alignment: Alignment.center,
+        children: [
+          Row(
+            children: [
+              for (final color in const [
+                0xFFC7D6CD,
+                0xFFA9C68F,
+                0xFFD6C46F,
+                0xFFE29B6A,
+                0xFFC8796C,
+              ])
+                Expanded(
+                  child: Container(
+                    height: 6,
+                    margin: const EdgeInsets.symmetric(horizontal: 2),
+                    decoration: BoxDecoration(
+                      color: Color(color),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          Align(
+            alignment: Alignment(2 * _fraction(bpm ?? 40) - 1, 0),
+            child: Container(
+              width: 4,
+              height: 14,
+              color: bpm == null ? Colors.transparent : _ink,
+            ),
+          ),
+        ],
       ),
-      if (marker)
-        Positioned(
-          right: 1,
-          top: -4,
-          child: Container(width: 4, height: 14, color: _ink),
-        ),
+      const SizedBox(height: 6),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final n in ['40', '130', '220'])
+            Text(n, style: TextStyle(color: _muted, fontSize: 11)),
+        ],
+      ),
     ],
   );
 }
@@ -1010,7 +1001,7 @@ class SettingsScreen extends StatelessWidget {
                     const SizedBox(height: 34),
                     _DurationCard(viewModel: SettingsViewModel(model)),
                     const SizedBox(height: 20),
-                    const _HeartDeviceCard(),
+                    _HeartDeviceCard(model.heart),
                   ],
                 ),
               ),
@@ -1107,10 +1098,18 @@ class _DurationCard extends StatelessWidget {
 }
 
 class _HeartDeviceCard extends StatelessWidget {
-  const _HeartDeviceCard();
+  final HeartMonitor heart;
+  const _HeartDeviceCard(this.heart);
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: heart,
+      builder: (context, _) => _body(context),
+    );
+  }
+
+  Widget _body(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(28),
       decoration: BoxDecoration(
@@ -1152,8 +1151,12 @@ class _HeartDeviceCard extends StatelessWidget {
                   color: _greenTrack,
                   borderRadius: BorderRadius.circular(20),
                 ),
-                child: const Text(
-                  '未连接',
+                child: Text(
+                  heart.connected
+                      ? '已连接'
+                      : heart.busy
+                      ? '连接中'
+                      : '未连接',
                   style: TextStyle(color: _greenStrong, fontSize: 12),
                 ),
               ),
@@ -1170,27 +1173,22 @@ class _HeartDeviceCard extends StatelessWidget {
               children: [
                 const Icon(Icons.bluetooth_rounded, color: _muted, size: 25),
                 const SizedBox(width: 14),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '蓝牙心率设备',
-                        style: TextStyle(color: _ink, fontSize: 15),
-                      ),
-                    ],
+                Expanded(
+                  child: Text(
+                    heart.name ?? '蓝牙心率设备',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _ink, fontSize: 15),
                   ),
                 ),
-                OutlinedButton(
-                  onPressed: null,
-                  style: OutlinedButton.styleFrom(
+                IconButton.filledTonal(
+                  onPressed: () => _pickHeart(context, heart),
+                  tooltip: '选择设备',
+                  style: IconButton.styleFrom(
+                    backgroundColor: _peach,
                     foregroundColor: _peachStrong,
-                    side: const BorderSide(color: _peachStrong),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                    ),
                   ),
-                  child: const Text('选择设备'),
+                  icon: const Icon(Icons.chevron_right_rounded),
                 ),
               ],
             ),
@@ -1307,4 +1305,124 @@ class _Controls extends StatelessWidget {
       ],
     );
   }
+}
+
+Future<void> _pickHeart(BuildContext context, HeartMonitor heart) async {
+  if (!heart.connected && !heart.busy) heart.scan();
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: _background,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (context) => SafeArea(
+      top: false,
+      child: ListenableBuilder(
+        listenable: heart,
+        builder: (context, _) {
+          final message = switch (heart.state) {
+            'bluetooth' => '蓝牙已关闭',
+            'location' => '请开启定位服务',
+            'permission' => '请允许蓝牙扫描和连接',
+            'unsupported' => '此设备不支持蓝牙心率',
+            'failed' => '连接或扫描失败',
+            'lost' => '连接已断开',
+            'done' when heart.devices.isEmpty => '未发现心率设备',
+            _ => null,
+          };
+          final settings = [
+            'permission',
+            'bluetooth',
+            'location',
+          ].contains(heart.state);
+          return ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            children: [
+              if (heart.connected || heart.state == 'connecting')
+                ListTile(
+                  leading: Icon(
+                    heart.connected
+                        ? Icons.bluetooth_connected_rounded
+                        : Icons.bluetooth_searching_rounded,
+                    color: _greenStrong,
+                  ),
+                  title: Text(
+                    heart.name ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: heart.bpm == null ? null : Text('${heart.bpm} bpm'),
+                  trailing: IconButton.filledTonal(
+                    tooltip: '断开',
+                    onPressed: () {
+                      heart.disconnect();
+                      Navigator.pop(context);
+                    },
+                    icon: const Icon(Icons.link_off_rounded),
+                  ),
+                )
+              else ...[
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.bluetooth_searching_rounded,
+                      color: _peachStrong,
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: message == null
+                          ? const SizedBox.shrink()
+                          : Text(message, style: const TextStyle(color: _ink)),
+                    ),
+                    if (settings)
+                      IconButton(
+                        tooltip: '系统设置',
+                        onPressed: heart.settings,
+                        icon: const Icon(Icons.settings_outlined),
+                      ),
+                    if (!heart.busy && heart.state != 'unsupported')
+                      IconButton.filledTonal(
+                        tooltip: '重新扫描',
+                        onPressed: heart.scan,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                  ],
+                ),
+                for (final item in heart.devices.entries)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.favorite_border_rounded,
+                      color: _peachStrong,
+                    ),
+                    title: Text(
+                      item.value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle:
+                        heart.devices.values
+                                .where((n) => n == item.value)
+                                .length >
+                            1
+                        ? Text(item.key)
+                        : null,
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => heart.connect(item.key),
+                  ),
+              ],
+              if (heart.busy)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: LinearProgressIndicator(
+                    color: _peachStrong,
+                    backgroundColor: _track,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+  heart.stop();
 }

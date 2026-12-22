@@ -9,6 +9,8 @@ typedef Session = ({
   int level,
   int? effort,
   int date,
+  int? average,
+  int? peak,
 });
 
 class Journal {
@@ -27,6 +29,8 @@ class Journal {
           level: v[2] as int,
           effort: v[3] as int?,
           date: v[4] as int,
+          average: v.length > 5 ? v[5] as int? : null,
+          peak: v.length > 6 ? v[6] as int? : null,
         ));
       } catch (_) {
         continue;
@@ -39,7 +43,15 @@ class Journal {
     if (history.length > 100) history.removeAt(0);
     return db.setStringList(key, [
       for (final s in history)
-        jsonEncode([s.minutes, s.seconds, s.level, s.effort, s.date]),
+        jsonEncode([
+          s.minutes,
+          s.seconds,
+          s.level,
+          s.effort,
+          s.date,
+          s.average,
+          s.peak,
+        ]),
     ]);
   }
 }
