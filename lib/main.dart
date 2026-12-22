@@ -14,12 +14,12 @@ String clock(int seconds) =>
     "${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}";
 
 class WorkoutSettingsModel extends ChangeNotifier {
-  WorkoutSettingsModel({int totalMinutes = 30, this.journal})
+  WorkoutSettingsModel({int totalMinutes = minMinutes, this.journal})
     : _totalMinutes = totalMinutes.clamp(minMinutes, maxMinutes) {
     refresh();
   }
   final Journal? journal;
-  static const minMinutes = 30, maxMinutes = 60;
+  static const minMinutes = minimumWorkoutMinutes, maxMinutes = 60;
   int _totalMinutes;
   int get totalMinutes => _totalMinutes;
   late List<Block> blocks;
@@ -131,7 +131,7 @@ class WorkoutSettingsModel extends ChangeNotifier {
         ),
       ),
     );
-    if (elapsed > 0) {
+    if (qualifiesForHistory(elapsed)) {
       try {
         final ok = await journal?.save((
           minutes: totalMinutes,
@@ -202,7 +202,7 @@ class FartlekApp extends StatefulWidget {
 class _FartlekAppState extends State<FartlekApp> {
   late final settings = WorkoutSettingsModel(
     journal: widget.journal,
-    totalMinutes: widget.journal?.db.getInt('minutes') ?? 30,
+    totalMinutes: widget.journal?.db.getInt('minutes') ?? minimumWorkoutMinutes,
   );
   @override
   void dispose() {

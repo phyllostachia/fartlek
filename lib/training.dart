@@ -2,6 +2,11 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+const minimumWorkoutMinutes = 30;
+
+bool qualifiesForHistory(int seconds) =>
+    seconds >= const Duration(minutes: minimumWorkoutMinutes).inSeconds;
+
 typedef Block = ({int run, int walk});
 typedef Session = ({
   int minutes,
@@ -23,6 +28,7 @@ class Journal {
     for (final line in db.getStringList(key) ?? <String>[]) {
       try {
         final v = jsonDecode(line) as List;
+        if (!qualifiesForHistory(v[1] as int)) continue;
         history.add((
           minutes: v[0] as int,
           seconds: v[1] as int,
@@ -39,6 +45,7 @@ class Journal {
   }
 
   Future<bool> save(Session entry) {
+    if (!qualifiesForHistory(entry.seconds)) return Future.value(true);
     history.add(entry);
     if (history.length > 100) history.removeAt(0);
     return db.setStringList(key, [
@@ -60,7 +67,7 @@ class Journal {
 // at the same level before increasing the running fraction.
 int nextLevel(List<Session> history, int minutes) {
   // Short trials can be reviewed without changing the next workout.
-  history = history.where((s) => s.seconds >= 60).toList();
+  history = history.where((s) => qualifiesForHistory(s.seconds)).toList();
   if (history.isEmpty) return 0;
   final last = history.last;
   bool easy(Session s) =>

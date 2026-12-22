@@ -298,62 +298,80 @@ class _SummaryPage extends StatelessWidget {
                   hasScrollBody: false,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 26, 20, 24),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        const Text(
-                          '您运动感受如何？',
-                          style: TextStyle(
-                            color: _ink,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            for (final (i, icon) in [
-                              Icons.sentiment_very_satisfied_rounded,
-                              Icons.sentiment_neutral_rounded,
-                              Icons.sentiment_very_dissatisfied_rounded,
-                            ].indexed)
-                              Expanded(
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    left: i == 0 ? 0 : 5,
-                                    right: i == 2 ? 0 : 5,
-                                  ),
-                                  child: FilledButton(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: [
-                                        _greenTrack,
-                                        _peach,
-                                        _track,
-                                      ][i],
-                                      foregroundColor: _ink,
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 14,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(24),
-                                      ),
-                                    ),
-                                    onPressed: () => Navigator.pop(context, i),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(icon, size: 34),
-                                        const SizedBox(height: 5),
-                                        Text(['轻松', '适中', '吃力'][i]),
-                                      ],
-                                    ),
-                                  ),
+                    child: !qualifiesForHistory(seconds)
+                        ? Align(
+                            alignment: Alignment.bottomCenter,
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(56),
+                                backgroundColor: _peachStrong,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(22),
                                 ),
                               ),
-                          ],
-                        ),
-                      ],
-                    ),
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('完成'),
+                            ),
+                          )
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              const Text(
+                                '您运动感受如何？',
+                                style: TextStyle(
+                                  color: _ink,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Row(
+                                children: [
+                                  for (final (i, icon) in [
+                                    Icons.sentiment_very_satisfied_rounded,
+                                    Icons.sentiment_neutral_rounded,
+                                    Icons.sentiment_very_dissatisfied_rounded,
+                                  ].indexed)
+                                    Expanded(
+                                      child: Padding(
+                                        padding: EdgeInsets.only(
+                                          left: i == 0 ? 0 : 5,
+                                          right: i == 2 ? 0 : 5,
+                                        ),
+                                        child: FilledButton(
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: [
+                                              _greenTrack,
+                                              _peach,
+                                              _track,
+                                            ][i],
+                                            foregroundColor: _ink,
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 14,
+                                            ),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(24),
+                                            ),
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.pop(context, i),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(icon, size: 34),
+                                              const SizedBox(height: 5),
+                                              Text(['轻松', '适中', '吃力'][i]),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
                   ),
                 ),
               ],
