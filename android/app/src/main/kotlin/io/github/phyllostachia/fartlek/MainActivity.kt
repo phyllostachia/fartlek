@@ -1,4 +1,4 @@
-package com.example.fartlek
+package io.github.phyllostachia.fartlek
 
 import android.Manifest.permission.*
 import android.annotation.SuppressLint
