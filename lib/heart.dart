@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'training.dart';
+
 int? decodeHeartRate(List<int> bytes) {
   if (bytes.length < 2) return null;
   final flags = bytes.first;
@@ -16,7 +18,7 @@ int? decodeHeartRate(List<int> bytes) {
 class HeartMonitor extends ChangeNotifier {
   HeartMonitor(this.recording, this.elapsedMs);
   final int Function() elapsedMs;
-  final session = <({int ms, int bpm, int segment})>[];
+  final session = <HeartReading>[];
   int _segment = 0;
   final bool Function() recording;
   static const channel = MethodChannel('fartlek/heart');

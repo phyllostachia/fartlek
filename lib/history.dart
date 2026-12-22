@@ -1,8 +1,8 @@
 part of 'main.dart';
 
 class _HistoryPage extends StatefulWidget {
-  const _HistoryPage(this.journal);
-  final Journal? journal;
+  const _HistoryPage(this.store);
+  final WorkoutStore store;
   @override
   State<_HistoryPage> createState() => _HistoryPageState();
 }
@@ -11,7 +11,7 @@ class _HistoryPageState extends State<_HistoryPage> {
   final expanded = <int, SessionDetail>{};
   @override
   Widget build(BuildContext context) {
-    final records = widget.journal?.history ?? const <Session>[];
+    final records = widget.store.history;
     return Scaffold(
       backgroundColor: _background,
       body: SafeArea(
@@ -71,13 +71,24 @@ class _HistoryPageState extends State<_HistoryPage> {
                             return _HistoryCard(
                               entry: entry,
                               detail: expanded[index],
-                              toggle: () => setState(() {
-                                if (expanded.remove(index) == null) {
-                                  expanded[index] = widget.journal!.details(
-                                    entry,
+                              toggle: () {
+                                try {
+                                  final detail = expanded.containsKey(index)
+                                      ? null
+                                      : widget.store.details(entry);
+                                  setState(() {
+                                    if (detail == null) {
+                                      expanded.remove(index);
+                                    } else {
+                                      expanded[index] = detail;
+                                    }
+                                  });
+                                } catch (_) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('无法读取训练详情')),
                                   );
                                 }
-                              }),
+                              },
                             );
                           },
                         ),
@@ -226,31 +237,29 @@ class _HistoryCard extends StatelessWidget {
           '完成度',
           '${entry.seconds * 100 ~/ (entry.minutes * 60)}%',
         ),
-        if (run != null) ...[
-          const SizedBox(height: 18),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: SizedBox(
-              height: 8,
-              child: Row(
-                children: [
-                  if (run > 0)
-                    Expanded(
-                      flex: run,
-                      child: Container(color: _peachStrong),
-                    ),
-                  if (run < entry.seconds)
-                    Expanded(
-                      flex: entry.seconds - run,
-                      child: Container(color: _greenStrong),
-                    ),
-                ],
-              ),
+        const SizedBox(height: 18),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            height: 8,
+            child: Row(
+              children: [
+                if (run > 0)
+                  Expanded(
+                    flex: run,
+                    child: Container(color: _peachStrong),
+                  ),
+                if (run < entry.seconds)
+                  Expanded(
+                    flex: entry.seconds - run,
+                    child: Container(color: _greenStrong),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 10),
-          _pair('跑步', clock(run), '步行', clock(entry.seconds - run)),
-        ],
+        ),
+        const SizedBox(height: 10),
+        _pair('跑步', clock(run), '步行', clock(entry.seconds - run)),
         const SizedBox(height: 18),
         _pair(
           '平均心率',

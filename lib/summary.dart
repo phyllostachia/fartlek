@@ -1,7 +1,5 @@
 part of 'main.dart';
 
-typedef _Reading = ({int ms, int bpm, int segment});
-
 class _SummaryPage extends StatelessWidget {
   const _SummaryPage({
     required this.seconds,
@@ -15,7 +13,7 @@ class _SummaryPage extends StatelessWidget {
   final int seconds, run, goal;
   final int? average, peak;
   final DateTime ended;
-  final List<_Reading> samples;
+  final List<HeartReading> samples;
 
   @override
   Widget build(BuildContext context) {
@@ -419,7 +417,7 @@ class _SummaryPage extends StatelessWidget {
 
 class _SessionChart extends CustomPainter {
   _SessionChart(this.samples, this.seconds);
-  final List<_Reading> samples;
+  final List<HeartReading> samples;
   final int seconds;
   @override
   void paint(Canvas canvas, Size size) {
@@ -468,7 +466,7 @@ class _SessionChart extends CustomPainter {
         colors: [_peach, _peach.withValues(alpha: 0)],
       ).createShader(plot);
     final span = seconds > 0 ? seconds * 1000 : 1000;
-    Offset point(_Reading p) => Offset(
+    Offset point(HeartReading p) => Offset(
       plot.width * (p.ms / span).clamp(0, 1),
       plot.bottom - plot.height * (p.bpm - bottom) / (step * 3),
     );

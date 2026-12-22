@@ -1,175 +1,16 @@
-import 'heart.dart';
-
-import 'dart:async';
-
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'heart.dart';
+import 'store.dart';
 import 'training.dart';
-
-import 'package:material_ui/material_ui.dart';
+import 'workout.dart';
 
 part 'summary.dart';
 part 'history.dart';
 
 String clock(int seconds) =>
     "${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}";
-
-class WorkoutSettingsModel extends ChangeNotifier {
-  WorkoutSettingsModel({int totalMinutes = minMinutes, this.journal})
-    : _totalMinutes = totalMinutes.clamp(minMinutes, maxMinutes) {
-    refresh();
-  }
-  final Journal? journal;
-  static const minMinutes = minimumWorkoutMinutes, maxMinutes = 60;
-  int _totalMinutes;
-  int get totalMinutes => _totalMinutes;
-  late List<Block> blocks;
-  late int level;
-  void refresh() {
-    level = nextLevel(journal?.history ?? [], totalMinutes);
-    blocks = plan(totalMinutes, level);
-  }
-
-  void setTotalMinutes(double value) {
-    if (started) return;
-    final n = value.round().clamp(minMinutes, maxMinutes);
-    if (n == totalMinutes) return;
-    _totalMinutes = n;
-    refresh();
-    journal?.db.setInt('minutes', n);
-    notifyListeners();
-  }
-
-  late final heart = HeartMonitor(
-    () => running,
-    () => watch.elapsedMilliseconds,
-  );
-  final watch = Stopwatch();
-  Timer? timer;
-  int elapsed = 0, skipped = 0, runSeconds = 0;
-  bool finishing = false;
-  bool get running => watch.isRunning;
-  bool get started =>
-      running || watch.elapsedTicks > 0 || position > 0 || finishing;
-  int get position => elapsed + skipped;
-  int get duration => totalMinutes * 60;
-  int get index {
-    var t = position;
-    for (var i = 0; i < blocks.length; i++) {
-      t -= blocks[i].run + blocks[i].walk;
-      if (t < 0) return i;
-    }
-    return blocks.length - 1;
-  }
-
-  Block get block => blocks[index];
-  int get within =>
-      position - blocks.take(index).fold<int>(0, (a, b) => a + b.run + b.walk);
-  bool get jogging => within < block.run;
-  int get remaining => block.run + (jogging ? 0 : block.walk) - within;
-  void toggle(BuildContext context) {
-    if (running) {
-      pause();
-      tick(context);
-    } else {
-      watch.start();
-      timer = Timer.periodic(
-        const Duration(milliseconds: 250),
-        (_) => tick(context),
-      );
-    }
-    notifyListeners();
-  }
-
-  void tick(BuildContext context) {
-    final now = watch.elapsed.inSeconds.clamp(0, duration - skipped);
-    if (now == elapsed) return;
-    // Count only the intersection with run phases, even after a delayed tick.
-    var start = 0;
-    for (final b in blocks) {
-      runSeconds +=
-          (now + skipped - start).clamp(0, b.run) -
-          (position - start).clamp(0, b.run);
-      start += b.run + b.walk;
-    }
-    elapsed = now;
-    if (position >= duration) {
-      finish(context);
-    }
-    notifyListeners();
-  }
-
-  void pause() {
-    timer?.cancel();
-    watch.stop();
-  }
-
-  void skip(BuildContext context) {
-    tick(context);
-    if (finishing) return;
-    skipped += remaining;
-    if (position >= duration) finish(context);
-    notifyListeners();
-  }
-
-  Future<void> finish(BuildContext context) async {
-    if (finishing) return;
-    finishing = true;
-    pause();
-    tick(context);
-    notifyListeners();
-    final ended = DateTime.now();
-    final effort = await Navigator.of(context).push<int>(
-      MaterialPageRoute(
-        builder: (_) => _SummaryPage(
-          seconds: elapsed,
-          run: runSeconds,
-          goal: duration,
-          ended: ended,
-          samples: List.of(heart.session),
-          average: heart.average,
-          peak: heart.peak,
-        ),
-      ),
-    );
-    if (qualifiesForHistory(elapsed)) {
-      try {
-        final ok = await journal?.save(
-          (
-            minutes: totalMinutes,
-            seconds: elapsed,
-            level: level,
-            effort: effort,
-            date: ended.millisecondsSinceEpoch,
-            average: heart.average,
-            peak: heart.peak,
-          ),
-          runSeconds: runSeconds,
-          samples: heart.session,
-        );
-        if (ok == false) throw StateError('save');
-      } catch (_) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('训练记录保存失败')));
-        }
-      }
-    }
-    heart.resetStats();
-    watch.reset();
-    elapsed = skipped = runSeconds = 0;
-    finishing = false;
-    refresh();
-    if (context.mounted) notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    pause();
-    heart.dispose();
-    super.dispose();
-  }
-}
 
 const _background = Color(0xFFFFF8F3);
 const _ink = Color(0xFF3C332D);
@@ -184,36 +25,13 @@ const _green = Color(0xFFB6CCA5);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await SharedPreferences.getInstance();
-  runApp(FartlekApp(journal: Journal(db)..load()));
+
+  runApp(FartlekApp(store: WorkoutStore(db)));
 }
 
-class SettingsViewModel {
-  final WorkoutSettingsModel model;
-
-  SettingsViewModel(this.model);
-
-  double get totalMinutes => model.totalMinutes.toDouble();
-  void updateTotalMinutes(double value) => model.setTotalMinutes(value);
-}
-
-class FartlekApp extends StatefulWidget {
-  final Journal? journal;
-  const FartlekApp({super.key, this.journal});
-
-  @override
-  State<FartlekApp> createState() => _FartlekAppState();
-}
-
-class _FartlekAppState extends State<FartlekApp> {
-  late final settings = WorkoutSettingsModel(
-    journal: widget.journal,
-    totalMinutes: widget.journal?.db.getInt('minutes') ?? minimumWorkoutMinutes,
-  );
-  @override
-  void dispose() {
-    settings.dispose();
-    super.dispose();
-  }
+class FartlekApp extends StatelessWidget {
+  final WorkoutStore store;
+  const FartlekApp({super.key, required this.store});
 
   @override
   Widget build(BuildContext context) {
@@ -225,15 +43,52 @@ class _FartlekAppState extends State<FartlekApp> {
         fontFamily: 'Arial',
         colorScheme: ColorScheme.fromSeed(seedColor: _peachStrong),
       ),
-      home: WorkoutScreen(model: settings),
+      home: WorkoutScreen(store: store),
     );
   }
 }
 
-class WorkoutScreen extends StatelessWidget {
-  final WorkoutSettingsModel model;
+class WorkoutScreen extends StatefulWidget {
+  final WorkoutStore store;
+  const WorkoutScreen({super.key, required this.store});
+  @override
+  State<WorkoutScreen> createState() => _WorkoutScreenState();
+}
 
-  const WorkoutScreen({super.key, required this.model});
+class _WorkoutScreenState extends State<WorkoutScreen> {
+  late final model = WorkoutController(widget.store, _showSummary);
+
+  @override
+  void dispose() {
+    model.dispose();
+    super.dispose();
+  }
+
+  Future<void> _showSummary() async {
+    final ended = DateTime.now();
+    final effort = await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        builder: (_) => _SummaryPage(
+          seconds: model.elapsed,
+          run: model.runSeconds,
+          goal: model.duration,
+          ended: ended,
+          samples: List.of(model.heart.session),
+          average: model.heart.average,
+          peak: model.heart.peak,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    try {
+      await model.complete(ended, effort);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('训练记录保存失败')));
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -295,7 +150,7 @@ class WorkoutScreen extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  final WorkoutSettingsModel model;
+  final WorkoutController model;
 
   const _Header({required this.model});
 
@@ -332,7 +187,7 @@ class _Header extends StatelessWidget {
                     ? null
                     : () => Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => _HistoryPage(model.journal),
+                          builder: (_) => _HistoryPage(model.store),
                         ),
                       ),
                 icon: const Icon(Icons.history_rounded, color: _ink),
@@ -459,7 +314,7 @@ double _spring(double t, {double preload = .32}) {
 }
 
 class _TimerCard extends StatelessWidget {
-  final WorkoutSettingsModel model;
+  final WorkoutController model;
   const _TimerCard(this.model);
 
   @override
@@ -995,7 +850,7 @@ class _Metric extends StatelessWidget {
 }
 
 class _IntervalProgress extends StatelessWidget {
-  final WorkoutSettingsModel model;
+  final WorkoutController model;
   const _IntervalProgress(this.model);
 
   @override
@@ -1145,7 +1000,7 @@ class _Interval extends StatelessWidget {
 }
 
 class SettingsScreen extends StatelessWidget {
-  final WorkoutSettingsModel model;
+  final WorkoutController model;
 
   const SettingsScreen({super.key, required this.model});
 
@@ -1190,7 +1045,7 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     const SizedBox(height: 34),
-                    _DurationCard(viewModel: SettingsViewModel(model)),
+                    _DurationCard(model: model),
                     const SizedBox(height: 20),
                     _HeartDeviceCard(model.heart),
                   ],
@@ -1205,9 +1060,9 @@ class SettingsScreen extends StatelessWidget {
 }
 
 class _DurationCard extends StatelessWidget {
-  final SettingsViewModel viewModel;
+  final WorkoutController model;
 
-  const _DurationCard({required this.viewModel});
+  const _DurationCard({required this.model});
 
   @override
   Widget build(BuildContext context) {
@@ -1240,9 +1095,9 @@ class _DurationCard extends StatelessWidget {
                 ),
               ),
               AnimatedBuilder(
-                animation: viewModel.model,
+                animation: model,
                 builder: (context, _) => Text(
-                  '${viewModel.model.totalMinutes}',
+                  '${model.totalMinutes}',
                   style: const TextStyle(color: _ink, fontSize: 44),
                 ),
               ),
@@ -1252,7 +1107,7 @@ class _DurationCard extends StatelessWidget {
           ),
           const SizedBox(height: 25),
           AnimatedBuilder(
-            animation: viewModel.model,
+            animation: model,
             builder: (context, _) => SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 activeTrackColor: _peachStrong,
@@ -1264,12 +1119,12 @@ class _DurationCard extends StatelessWidget {
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 20),
               ),
               child: Slider(
-                min: WorkoutSettingsModel.minMinutes.toDouble(),
-                max: WorkoutSettingsModel.maxMinutes.toDouble(),
+                min: WorkoutController.minMinutes.toDouble(),
+                max: WorkoutController.maxMinutes.toDouble(),
                 // 不设置 divisions，避免 Slider 绘制每分钟一个刻度圆点。
                 // ViewModel 会将连续滑动值取整为 1 分钟的步进。
-                value: viewModel.totalMinutes,
-                onChanged: viewModel.updateTotalMinutes,
+                value: model.totalMinutes.toDouble(),
+                onChanged: model.setTotalMinutes,
               ),
             ),
           ),
@@ -1408,7 +1263,7 @@ class _SettingIcon extends StatelessWidget {
 }
 
 class _Controls extends StatelessWidget {
-  final WorkoutSettingsModel model;
+  final WorkoutController model;
   const _Controls(this.model);
   @override
   Widget build(BuildContext context) {
@@ -1416,9 +1271,7 @@ class _Controls extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton(
-          onPressed: model.started && !model.finishing
-              ? () => model.finish(context)
-              : null,
+          onPressed: model.started && !model.finishing ? model.finish : null,
           icon: Icon(Icons.undo, color: _muted, size: 24),
         ),
         const SizedBox(width: 48),
@@ -1439,7 +1292,7 @@ class _Controls extends StatelessWidget {
                 );
               },
               child: FilledButton.icon(
-                onPressed: model.finishing ? null : () => model.toggle(context),
+                onPressed: model.finishing ? null : model.toggle,
                 icon: AnimatedIcon(
                   icon: AnimatedIcons.play_pause,
                   progress: _Timeline.of(context).drive(
@@ -1490,7 +1343,7 @@ class _Controls extends StatelessWidget {
         ),
         const SizedBox(width: 48),
         IconButton(
-          onPressed: model.running ? () => model.skip(context) : null,
+          onPressed: model.running ? model.skip : null,
           icon: Icon(Icons.skip_next, color: _muted, size: 24),
         ),
       ],
@@ -1512,7 +1365,6 @@ Future<void> _pickHeart(BuildContext context, HeartMonitor heart) async {
         builder: (context, _) {
           final message = switch (heart.state) {
             'bluetooth' => '蓝牙已关闭',
-            'location' => '请开启定位服务',
             'permission' => '请允许蓝牙扫描和连接',
             'unsupported' => '此设备不支持蓝牙心率',
             'failed' => '连接或扫描失败',
@@ -1520,11 +1372,7 @@ Future<void> _pickHeart(BuildContext context, HeartMonitor heart) async {
             'done' when heart.devices.isEmpty => '未发现心率设备',
             _ => null,
           };
-          final settings = [
-            'permission',
-            'bluetooth',
-            'location',
-          ].contains(heart.state);
+          final settings = ['permission', 'bluetooth'].contains(heart.state);
           return ListView(
             shrinkWrap: true,
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),

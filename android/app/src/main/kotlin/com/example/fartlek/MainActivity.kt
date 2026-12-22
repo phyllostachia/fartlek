@@ -27,8 +27,7 @@ class MainActivity : FlutterActivity() {
     private var link: BluetoothGatt? = null
     private var requesting = false
     private val devices = mutableMapOf<String, BluetoothDevice>()
-    private val permissions get() = if (Build.VERSION.SDK_INT >= 31)
-        arrayOf(BLUETOOTH_SCAN, BLUETOOTH_CONNECT) else arrayOf(ACCESS_FINE_LOCATION)
+    private val permissions = arrayOf(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -42,7 +41,6 @@ class MainActivity : FlutterActivity() {
                     "close" -> { stopScan(); closeLink() }
                     "settings" -> startActivity(when (call.arguments) {
                         "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-                        "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                         else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
                     })
                     else -> return@setMethodCallHandler result.notImplemented()
@@ -67,9 +65,6 @@ class MainActivity : FlutterActivity() {
         }
         val radio = adapter ?: return event("unsupported")
         if (!radio.isEnabled) return event("bluetooth")
-        if (Build.VERSION.SDK_INT < 31 &&
-            Settings.Secure.getInt(contentResolver, Settings.Secure.LOCATION_MODE, 0) == 0
-        ) return event("location")
         val scanner = radio.bluetoothLeScanner ?: return event("bluetooth")
         devices.clear()
         val callback = object : ScanCallback() {
@@ -151,12 +146,7 @@ class MainActivity : FlutterActivity() {
                 return@active
             }
             val enable = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            if (Build.VERSION.SDK_INT >= 33) {
-                if (g.writeDescriptor(d, enable) != 0) fail()
-            } else {
-                d.value = enable
-                if (!g.writeDescriptor(d)) fail()
-            }
+            if (g.writeDescriptor(d, enable) != 0) fail()
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = active(g) {
@@ -166,10 +156,6 @@ class MainActivity : FlutterActivity() {
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             if (c.uuid == measurement) active(g) { event("sample", value) }
-        }
-
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-            c.value?.let { onCharacteristicChanged(g, c, it.copyOf()) }
         }
     }
 
