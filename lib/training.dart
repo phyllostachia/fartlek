@@ -18,6 +18,9 @@ typedef Session = ({
   int? peak,
 });
 
+typedef HeartReading = ({int ms, int bpm, int segment});
+typedef SessionDetail = ({int? run, List<HeartReading> samples});
+
 class Journal {
   Journal(this.db);
   final SharedPreferences db;
@@ -44,12 +47,51 @@ class Journal {
     }
   }
 
-  Future<bool> save(Session entry) {
-    if (!qualifiesForHistory(entry.seconds)) return Future.value(true);
-    history.add(entry);
-    if (history.length > 100) history.removeAt(0);
-    return db.setStringList(key, [
-      for (final s in history)
+  // Keep the large series separate so browsing summaries never decodes it.
+  String _detailKey(int date) => 'workout.detail.$date';
+  SessionDetail details(Session entry) {
+    final raw = db.getString(_detailKey(entry.date));
+    if (raw != null) {
+      try {
+        final values = jsonDecode(raw) as List;
+        final run = values.first as int?;
+        return (
+          run: run != null && run >= 0 && run <= entry.seconds ? run : null,
+          samples: [
+            for (int i = 1; i < values.length; i += 3)
+              (
+                ms: values[i] as int,
+                bpm: values[i + 1] as int,
+                segment: values[i + 2] as int,
+              ),
+          ],
+        );
+      } catch (_) {
+        /* The summary is still usable if the series is corrupt. */
+      }
+    }
+    return (run: null, samples: <HeartReading>[]);
+  }
+
+  Future<bool> save(
+    Session entry, {
+    int? runSeconds,
+    List<HeartReading> samples = const [],
+  }) async {
+    if (!qualifiesForHistory(entry.seconds)) return true;
+    final rows = [...history, entry];
+    if (runSeconds != null || samples.isNotEmpty) {
+      final saved = await db.setString(
+        _detailKey(entry.date),
+        jsonEncode([
+          runSeconds,
+          for (final point in samples) ...[point.ms, point.bpm, point.segment],
+        ]),
+      );
+      if (!saved) return false;
+    }
+    final saved = await db.setStringList(key, [
+      for (final s in rows)
         jsonEncode([
           s.minutes,
           s.seconds,
@@ -60,6 +102,8 @@ class Journal {
           s.peak,
         ]),
     ]);
+    if (saved) history.add(entry);
+    return saved;
   }
 }
 

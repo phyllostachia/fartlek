@@ -9,6 +9,7 @@ import 'training.dart';
 import 'package:material_ui/material_ui.dart';
 
 part 'summary.dart';
+part 'history.dart';
 
 String clock(int seconds) =>
     "${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}";
@@ -133,15 +134,19 @@ class WorkoutSettingsModel extends ChangeNotifier {
     );
     if (qualifiesForHistory(elapsed)) {
       try {
-        final ok = await journal?.save((
-          minutes: totalMinutes,
-          seconds: elapsed,
-          level: level,
-          effort: effort,
-          date: ended.millisecondsSinceEpoch,
-          average: heart.average,
-          peak: heart.peak,
-        ));
+        final ok = await journal?.save(
+          (
+            minutes: totalMinutes,
+            seconds: elapsed,
+            level: level,
+            effort: effort,
+            date: ended.millisecondsSinceEpoch,
+            average: heart.average,
+            peak: heart.peak,
+          ),
+          runSeconds: runSeconds,
+          samples: heart.session,
+        );
         if (ok == false) throw StateError('save');
       } catch (_) {
         if (context.mounted) {
@@ -302,21 +307,43 @@ class _Header extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          IconButton(
-            tooltip: '设置',
-            onPressed: model.started
-                ? null
-                : () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => SettingsScreen(model: model),
-                    ),
-                  ),
-            icon: const Icon(Icons.tune_rounded, color: _ink, size: 24),
-            style: IconButton.styleFrom(
-              backgroundColor: const Color(0xFFFFEBDD),
-              padding: const EdgeInsets.all(12),
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: '设置',
+                onPressed: model.started
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => SettingsScreen(model: model),
+                        ),
+                      ),
+                icon: const Icon(Icons.tune_rounded, color: _ink, size: 24),
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFFFFEBDD),
+                  padding: const EdgeInsets.all(12),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: '历史记录',
+                onPressed: model.started
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => _HistoryPage(model.journal),
+                        ),
+                      ),
+                icon: const Icon(Icons.history_rounded, color: _ink),
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFFFFEBDD),
+                  padding: const EdgeInsets.all(12),
+                ),
+              ),
+            ],
           ),
+          const SizedBox(width: 8),
           Flexible(
             child: FittedBox(
               fit: BoxFit.scaleDown,
